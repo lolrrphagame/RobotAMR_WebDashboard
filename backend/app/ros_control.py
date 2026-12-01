@@ -1,0 +1,240 @@
+"""Native Humble actions whose local drive lease vanishes on process exit."""
+from concurrent.futures import Future
+import fcntl
+from math import cos, floor, sin
+import os
+from pathlib import Path
+from queue import Empty, Full, Queue
+import secrets
+import stat
+import time
+
+from pydantic import BaseModel, FiniteFloat, Field
+
+
+class MapPose(BaseModel):
+    x: FiniteFloat
+    y: FiniteFloat
+    yaw: FiniteFloat = Field(ge=-3.142, le=3.142)
+
+
+class BrowserOwner:
+    def __init__(self):
+        self.deadline = time.monotonic() + 1.
+        self.closed = False
+
+    def valid(self):
+        return not self.closed and time.monotonic() < self.deadline
+
+
+class DriveLease:
+    def __init__(self):
+        self.token = b'PBL4' + secrets.token_bytes(12)
+        directory = Path('/tmp') / f'my-amr-bringup-{os.getuid()}'
+        directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError('Navigation lease directory must be private and owned by this user')
+        self.path = directory / f'web-{self.token.hex()}'
+        self.expiry = None
+        self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_CLOEXEC, 0o600)
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.refresh()
+        except BaseException:
+            self.close()
+            raise
+
+    def refresh(self):
+        # Expiry is independently checked by the command source even if this
+        # backend stops scheduling its ROS timer while its process stays alive.
+        now = time.monotonic_ns()
+        if self.expiry is not None and now >= self.expiry:
+            raise ValueError('Web motion lease expired')
+        self.expiry = now + 250_000_000
+        os.pwrite(self.fd, self.expiry.to_bytes(8, 'big'), 0)
+
+    def close(self):
+        os.close(self.fd)
+        self.path.unlink(missing_ok=True)
+
+
+def map_cell(grid, target):
+    x, y = target.x - grid['origin']['x'], target.y - grid['origin']['y']
+    angle = grid['origin']['yaw']
+    col = floor((cos(angle) * x + sin(angle) * y) / grid['resolution'])
+    row = floor((-sin(angle) * x + cos(angle) * y) / grid['resolution'])
+    if not (0 <= col < grid['width'] and 0 <= row < grid['height']):
+        raise ValueError('Point is outside the ROS map')
+    return grid['data'][row * grid['width'] + col]
+
+
+class RosControl:
+    def __init__(self, node, monitor, active_goals):
+        from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
+        from nav2_msgs.action import NavigateThroughPoses, NavigateToPose
+        from rcl_interfaces.srv import SetParameters
+        from rclpy.action import ActionClient
+        from unique_identifier_msgs.msg import UUID
+
+        self.node, self.monitor, self.active_goals = node, monitor, active_goals
+        self.commands = Queue(maxsize=8)
+        self.pose_message, self.initial_message = PoseStamped, PoseWithCovarianceStamped
+        self.uuid = UUID
+        self.single, self.route = NavigateToPose, NavigateThroughPoses
+        self.navigate = ActionClient(node, self.single, '/navigate_to_pose')
+        self.waypoints = ActionClient(node, self.route, '/navigate_through_poses')
+        self.initial = node.create_publisher(self.initial_message, '/initialpose', 10)
+        self.parameters = node.create_client(SetParameters, '/controller_server/set_parameters')
+        self.task = self.owner = self.lease = self.handle = self.result = None
+        self.last_result = None
+        self.stop_after = time.monotonic()
+        self.setting_speed = None
+        self.speed = .05
+        node.create_timer(.05, self.tick)
+
+    def submit(self, operation, payload, owner):
+        result = Future()
+        try:
+            self.commands.put_nowait((operation, payload, owner, result))
+        except Full as exc:
+            raise ValueError('ROS control queue busy') from exc
+        return result
+
+    def tick(self):
+        if self.owner and (not self.owner.valid() or not self.monitor.snapshot().get('web_control')):
+            self.stop()
+        elif self.lease is not None:
+            try:
+                self.lease.refresh()
+            except (ValueError, OSError):
+                self.stop()
+        try:
+            operation, payload, owner, result = self.commands.get_nowait()
+        except Empty:
+            return
+        if not result.set_running_or_notify_cancel():
+            return
+        try:
+            result.set_result(self.command(operation, payload, owner))
+        except (ValueError, OSError, RuntimeError) as exc:
+            result.set_exception(exc)
+
+    def stop(self):
+        if self.lease is not None:
+            self.lease.close()
+            self.lease = None
+        if self.handle is not None and self.handle.accepted:
+            self.handle.cancel_goal_async()
+            self.handle = None
+
+    def stamped(self, target):
+        msg = self.pose_message()
+        msg.header.frame_id = 'map'
+        msg.header.stamp = self.node.get_clock().now().to_msg()
+        msg.pose.position.x, msg.pose.position.y = target.x, target.y
+        msg.pose.orientation.z = sin(target.yaw / 2.)
+        msg.pose.orientation.w = cos(target.yaw / 2.)
+        return msg
+
+    def command(self, operation, payload, owner):
+        if not owner.valid():
+            raise ValueError('Browser control connection expired')
+        state = self.monitor.snapshot()
+        if operation in ('cancel', 'stop'):
+            if operation == 'cancel' and self.owner is not owner:
+                raise ValueError('This connection does not own the task')
+            self.stop()
+            return 'Cancel requested; wait for measured STOP'
+        if state.get('web_control') is not True:
+            raise ValueError('Launch Navigation with web_control:=true after acceptance')
+        if (self.owner is not None or self.setting_speed is not None or self.active_goals()
+                or state.get('drive', {}).get('stop_verified') is not True):
+            raise ValueError('Verified STOP with no active goal is required')
+        velocity = state.get('velocity')
+        if velocity is None or any(abs(v) > .001 for v in velocity):
+            raise ValueError('Fresh stationary odometry is required')
+        if operation == 'speed':
+            if not state.get('ready'):
+                raise ValueError('Navigation is unavailable')
+            speed = float(payload['value'])
+            if speed not in (.045, .05) or not self.parameters.service_is_ready():
+                raise ValueError('Choose the available 0.045 or 0.050 m/s setting')
+            from rclpy.parameter import Parameter
+            request = self.parameters.srv_type.Request()
+            request.parameters = [Parameter('FollowPath.desired_linear_vel', value=speed)
+                                  .to_parameter_msg()]
+            self.setting_speed = self.parameters.call_async(request)
+            def configured(future):
+                self.setting_speed = None
+                if all(item.successful for item in future.result().results):
+                    self.speed = speed
+            self.setting_speed.add_done_callback(configured)
+            return 'Speed request submitted'
+        grid = self.monitor.map()
+        if grid is None:
+            raise ValueError('Live map unavailable')
+        if operation in ('pose', 'navigate'):
+            points = [MapPose.model_validate(payload.get('pose'))]
+        elif operation == 'route':
+            values = payload.get('poses')
+            if not isinstance(values, list) or not 2 <= len(values) <= 32:
+                raise ValueError('A route needs two to 32 points')
+            points = [MapPose.model_validate(item) for item in values]
+        else:
+            raise ValueError('Unknown ROS control operation')
+        if any(map_cell(grid, point) != 0 for point in points):
+            raise ValueError('Choose a known free cell')
+        targets = [self.stamped(point) for point in points]
+        if operation == 'pose':
+            initial = self.initial_message()
+            initial.header = targets[0].header
+            initial.pose.pose = targets[0].pose
+            initial.pose.covariance[0] = initial.pose.covariance[7] = .25
+            initial.pose.covariance[35] = .06854
+            if self.initial.get_subscription_count() < 1:
+                raise ValueError('AMCL initial pose subscriber unavailable')
+            self.initial.publish(initial)
+            return 'Initial pose sent to AMCL'
+        action = self.navigate if operation == 'navigate' else self.waypoints
+        if not state.get('ready') or not action.server_is_ready():
+            raise ValueError('Navigation is unavailable')
+        mission = self.single.Goal(pose=targets[0]) if operation == 'navigate' else self.route.Goal(poses=targets)
+        self.lease = DriveLease()
+        self.owner = owner
+        self.last_result = 'submitted'
+        try:
+            self.task = action.send_goal_async(mission, goal_uuid=self.uuid(uuid=list(self.lease.token)))
+        except Exception:
+            self.finish('submission failed')
+            raise
+        self.task.add_done_callback(self.accepted)
+        return 'Submitted to native Nav2'
+
+    def accepted(self, future):
+        try:
+            self.handle = future.result()
+            if not self.handle.accepted:
+                self.finish('rejected')
+                return
+            self.last_result = 'accepted'
+            self.result = self.handle.get_result_async()
+            self.result.add_done_callback(self.completed)
+            if self.lease is None:
+                self.stop()
+        except Exception:
+            self.finish('action response unavailable')
+
+    def completed(self, future):
+        try:
+            status = {4: 'succeeded', 5: 'canceled', 6: 'aborted'}.get(future.result().status, 'unknown')
+        except Exception:
+            status = 'result unavailable'
+        self.finish(status)
+
+    def finish(self, outcome):
+        if self.lease is not None:
+            self.lease.close()
+        self.task = self.owner = self.lease = self.handle = self.result = None
+        self.last_result = outcome
+        self.stop_after = time.monotonic()

@@ -14,16 +14,23 @@ Open **https://192.168.1.7:8443** on the Laptop or phone. Trust the existing
 Caddy CA and use the existing authenticated LAN account. Both Observers
 and Operators can view the real occupancy map, robot pose, scan, plans,
 action progress and live drive feedback when available. CSV history is
-bounded to the current session. The Real ROS2 deployment monitors RViz
-missions and keeps motion and configuration endpoints disabled.
+bounded to the current session. The default Real ROS2 deployment monitors RViz missions. After physical
+acceptance, append `web_control:=true rviz:=false` to the Laptop Nav2
+launch to select exclusive Web control. The Web backend and Nav2 source
+run as the same Linux user on the Laptop. Operators can set initial pose,
+send a native Goal, run a named route, use Home, request STOP or Cancel,
+and choose the stationary Nav2 cap of 0.045 or 0.050 m/s. Named positions
+are retained in that browser for the signed-in account. Manual hold-to-drive
+remains unavailable in Real ROS2.
 Camera, IMU and battery await a real ROS interface.
 
 For the independent simulation use `./start-dashboard-lan.sh` with
 the same private HTTPS configuration, or `./start-dashboard.sh` for
 loopback development. Stop the active launcher before selecting the
-other mode. Restarting the Dashboard opens no control publisher and
-loads no physical missions. To roll back the Dashboard, stop it and
-rebuild revision `6427910`. Account, SQLite and TLS paths are preserved.
+other mode. Restarting the Dashboard never submits or resumes a mission. A live
+native Web task loses drive admission on authenticated connection loss,
+process death, or task lease expiry. To roll back the Dashboard, stop it and
+rebuild revision `8c0deb2`. Account, SQLite and TLS paths are preserved.
 
 
 A simulation-only industrial robot dashboard built with React, TypeScript, Vite, Tailwind CSS, Recharts and FastAPI. No ROS, serial, GPIO, camera or motor interfaces are imported or opened. All controls, encoder readings and health values are simulated.

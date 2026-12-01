@@ -77,7 +77,7 @@ export function NavigationMap({
     cy: number;
     moved: boolean;
   } | null>(null);
-  const [tool, setTool] = useState<Tool>(live ? "pan" : "goal");
+  const [tool, setTool] = useState<Tool>(live && disabled ? "pan" : "goal");
   const [zoom, setZoom] = useState(1);
   const bounds = useMemo(() => mapBounds(grid), [grid]);
   const paths = useMemo(() => live ? occupancyRuns(grid) : null, [grid, Boolean(live)]);
@@ -100,7 +100,7 @@ export function NavigationMap({
       </div>
       <div className="map-toolbar">
         <div className="tool-group">
-          {!live && <><button
+          {(!live || !disabled) && <><button
             className={tool === "goal" ? "active" : ""}
             onClick={() => setTool("goal")}
             title="Click to select destination"
@@ -199,7 +199,14 @@ export function NavigationMap({
               ...selected,
               yaw: Math.atan2(y - selected.y, x - selected.x),
             });
-          } else if (x >= 0 && x <= 8 && y >= 0 && y <= 6) {
+          } else {
+            const dx = x - grid.origin.x, dy = y - grid.origin.y;
+            const c = Math.cos(grid.origin.yaw), s = Math.sin(grid.origin.yaw);
+            const inside = live
+              ? dx * c + dy * s >= 0 && dx * c + dy * s < grid.width * grid.resolution
+                && -dx * s + dy * c >= 0 && -dx * s + dy * c < grid.height * grid.resolution
+              : x >= 0 && x <= 8 && y >= 0 && y <= 6;
+            if (!inside) return;
             onSelect({
               x: Math.round(x * 100) / 100,
               y: Math.round(y * 100) / 100,

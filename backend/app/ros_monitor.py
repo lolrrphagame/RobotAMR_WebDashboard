@@ -38,7 +38,9 @@ class RosMonitor:
         self.history = deque(maxlen=600)
         self.readiness = None
         self.readiness_at = 0.
+        self.drive_report_at = 0.
         self.error = None
+        self.control = None
         self.thread = threading.Thread(target=self.run, name='ros2-monitor')
         self.thread.start()
 
@@ -139,6 +141,8 @@ class RosMonitor:
                 if isinstance(state, dict):
                     self.readiness = state
                     self.readiness_at = time.monotonic()
+                    stamp = state.get('sent_monotonic_ns')
+                    self.drive_report_at = stamp / 1e9 if type(stamp) is int else 0.
             except ValueError:
                 pass
 
@@ -161,6 +165,17 @@ class RosMonitor:
             node.create_subscription(action_type.Impl.FeedbackMessage, '/' + name + '/_action/feedback',
                                      lambda msg, k=name + '_feedback': retain(k, msg),
                                      qos_profile_sensor_data)
+
+        def active_goals():
+            return any(
+                entry.status in (1, 2, 3)
+                for kind in actions_types
+                if kind in current and node.count_publishers('/' + kind + '/_action/status') == 1
+                for entry in current[kind][0].status_list
+            )
+
+        from .ros_control import RosControl
+        self.control = RosControl(node, self, active_goals)
 
         def lookup(frame, stamp):
             try:
@@ -195,7 +210,8 @@ class RosMonitor:
             names = {**active_codes, 4: 'succeeded', 5: 'canceled', 6: 'aborted'}
             actions, progress = {}, {}
             for kind in actions_types:
-                msg = fresh(kind, 60.)
+                msg = current.get(kind, (None, 0.))[0] if node.count_publishers(
+                    '/' + kind + '/_action/status') == 1 else None
                 if msg and msg.status_list:
                     action = max(msg.status_list, key=lambda item: (
                         item.goal_info.stamp.sec, item.goal_info.stamp.nanosec))
@@ -213,7 +229,10 @@ class RosMonitor:
                             if kind == 'navigate_through_poses':
                                 progress[kind]['remaining'] = feedback.number_of_poses_remaining
             active = any(state in active_codes.values() for state in actions.values())
-            drive = status.get('drive', {})
+            drive = dict(status.get('drive', {}))
+            if status.get('web_control') and (
+                    self.control.owner is not None or self.drive_report_at < self.control.stop_after):
+                drive['stop_verified'] = False
             ready = bool(status.get('ready')) and scan is not None and odom is not None
             state = 'READY' if ready else 'NAVIGATION NOT READY'
             if node.count_publishers('/scan') == 0 and node.count_publishers('/odom') == 0:
@@ -246,6 +265,9 @@ class RosMonitor:
                     scan=points, lidar_available=scan_transform is not None,
                     global_plan=project_path('global_plan'), local_plan=project_path('local_plan'),
                     actions=actions, progress=progress, drive=drive,
+                    web_control=status.get('web_control') is True,
+                    web_result=self.control.last_result, nav_speed=self.control.speed,
+                    web_task_active=self.control.owner is not None,
                     map_revision=self.grid['revision'] if self.grid else None,
                 )
                 if odom is not None:
@@ -262,6 +284,7 @@ class RosMonitor:
             while not self.stopping.is_set():
                 executor.spin_once(timeout_sec=.1)
         finally:
+            self.control.stop()
             listener.unregister()
             executor.shutdown()
             node.destroy_node()

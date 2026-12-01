@@ -3001,3 +3001,19 @@ h1 {
     background: var(--login-card);
   }
 }
+
+.real-dashboard {
+  width: min(100%, 1120px);
+  margin: 0 auto;
+  padding: 12px;
+  display: grid;
+  gap: 12px;
+}
+
+.real-dashboard .navigation-map {
+  max-height: min(58vh, 600px);
+}
+
+.real-dashboard .tool-group {
+  flex-wrap: wrap;
+}

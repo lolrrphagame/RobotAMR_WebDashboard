@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import sqlite3
 import json
 import os
@@ -148,14 +149,54 @@ async def ros_telemetry(socket: WebSocket):
     if monitor is None or not security.authenticated(socket):
         await socket.close(code=1008)
         return
+    from .ros_control import BrowserOwner
+    owner = BrowserOwner()
     await socket.accept()
-    try:
+
+    async def send():
         while security.authenticated(socket):
             await socket.send_json(monitor.snapshot())
             await asyncio.sleep(.2)
         await socket.close(code=1008)
-    except (WebSocketDisconnect, RuntimeError, OSError):
+
+    async def receive():
+        while True:
+            data = json.loads(await socket.receive_text())
+            session = security.session(socket.cookies)
+            supplied = data.get('csrf') if isinstance(data, dict) else None
+            if (not session or session['role'] != 'operator' or not isinstance(supplied, str)
+                    or not hmac.compare_digest(supplied, session['csrf'])):
+                await socket.close(code=1008)
+                return
+            if not security.rate(('ros-ws', id(owner)), 12, 1):
+                await socket.close(code=1008)
+                return
+            owner.deadline = time.monotonic() + 1.
+            if data.get('type') == 'keepalive':
+                continue
+            try:
+                control = monitor.control
+                if control is None:
+                    raise ValueError('ROS control unavailable')
+                message = await asyncio.wait_for(asyncio.wrap_future(
+                    control.submit(data.get('type'), data, owner)), timeout=1.)
+                await socket.send_json({'response': message})
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError, asyncio.TimeoutError) as exc:
+                await socket.send_json({'error': str(exc)[:180] or 'ROS control timed out'})
+
+    tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    except (WebSocketDisconnect, RuntimeError, OSError, ValueError, asyncio.CancelledError):
         pass
+    finally:
+        owner.closed = True
+        for task in tasks:
+            task.cancel()
+        with suppress(asyncio.CancelledError):
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 @app.get("/api/robot/status")
 async def status():

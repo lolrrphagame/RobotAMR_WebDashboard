@@ -192,3 +192,10 @@ def test_real_monitor_requires_https_and_never_serves_simulated_motion(monkeypat
         for _ in range(2):  # reconnect never enters the simulator command socket
             with client.websocket_connect('wss://robot.test/ws/ros', headers=headers) as ws:
                 assert ws.receive_json()['state'] == 'NAVIGATION NOT READY'
+        from starlette.websockets import WebSocketDisconnect
+        with client.websocket_connect('wss://robot.test/ws/ros', headers=headers) as ws:
+            ws.receive_json()
+            ws.send_json({'type': 'stop', 'csrf': client.get('/api/auth/session').json()['csrf']})
+            with pytest.raises(WebSocketDisconnect):
+                while True:
+                    ws.receive_json()
