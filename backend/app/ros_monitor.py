@@ -1,0 +1,268 @@
+"""Bounded read-only view of the Humble navigation graph."""
+from collections import deque
+from datetime import datetime, timezone
+import json
+import math
+from pathlib import Path
+import sys
+import threading
+import time
+
+
+def yaw(rotation):
+    return math.atan2(2 * (rotation.w * rotation.z + rotation.x * rotation.y),
+                      1 - 2 * (rotation.y ** 2 + rotation.z ** 2))
+
+
+def pose(position, rotation):
+    return dict(x=position.x, y=position.y, yaw=yaw(rotation))
+
+
+def transform_point(point, translation, rotation):
+    x, y = point
+    # Planar scan points have z=0. Preserve roll and pitch in the XY projection.
+    return (
+        (1 - 2 * (rotation.y ** 2 + rotation.z ** 2)) * x
+        + 2 * (rotation.x * rotation.y - rotation.w * rotation.z) * y + translation.x,
+        2 * (rotation.x * rotation.y + rotation.w * rotation.z) * x
+        + (1 - 2 * (rotation.x ** 2 + rotation.z ** 2)) * y + translation.y,
+    )
+
+
+class RosMonitor:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.grid = None
+        self.sample = {}
+        self.history = deque(maxlen=600)
+        self.readiness = None
+        self.readiness_at = 0.
+        self.error = None
+        self.thread = threading.Thread(target=self.run, name='ros2-monitor')
+        self.thread.start()
+
+    def close(self):
+        self.stopping.set()
+        self.thread.join()
+
+    def snapshot(self):
+        with self.lock:
+            return self.sample or dict(state='ROS DISCONNECTED',
+                                       reason=self.error or 'Waiting for ROS 2')
+
+    def samples(self):
+        with self.lock:
+            return list(self.history)
+
+    def map(self):
+        with self.lock:
+            return self.grid
+
+    def run(self):
+        # The existing launcher sanitizes PYTHONPATH across the HTTPS boundary.
+        # Humble supplies rclpy for the system Python used to create this venv.
+        for path in ('/opt/ros/humble/lib/python3.10/site-packages',
+                     '/opt/ros/humble/local/lib/python3.10/dist-packages',
+                     '/usr/lib/python3/dist-packages'):
+            installed = Path(path)
+            if installed.is_dir() and str(installed) not in sys.path:
+                sys.path.append(str(installed))
+        try:
+            self.spin()
+        except Exception as exc:
+            with self.lock:
+                self.sample = {}
+                self.grid = None
+                self.error = f'ROS monitor stopped ({type(exc).__name__}). Check Humble environment.'
+            import logging
+            logging.getLogger(__name__).exception('ROS monitor stopped')
+
+    def spin(self):
+        import rclpy
+        from action_msgs.msg import GoalStatusArray
+        from nav_msgs.msg import OccupancyGrid, Odometry, Path as RosPath
+        from nav2_msgs.action import FollowWaypoints, NavigateThroughPoses, NavigateToPose
+        from rclpy.duration import Duration
+        from rclpy.executors import SingleThreadedExecutor
+        from rclpy.qos import qos_profile_action_status_default, qos_profile_sensor_data
+        from rclpy.signals import SignalHandlerOptions
+        from rclpy.time import Time
+        from sensor_msgs.msg import LaserScan
+        from std_msgs.msg import String
+        from geometry_msgs.msg import Twist
+        from tf2_ros import Buffer, TransformException, TransformListener
+
+        context = rclpy.Context()
+        rclpy.init(context=context, signal_handler_options=SignalHandlerOptions.NO)
+        executor = SingleThreadedExecutor(context=context)
+        node = rclpy.create_node('pbl4_web_monitor', context=context)
+        executor.add_node(node)
+        tf = Buffer(cache_time=Duration(seconds=3))
+        listener = TransformListener(tf, node)
+        current = {}
+        revision = 0
+
+        def receive_map(message):
+            nonlocal revision
+            info = message.info
+            if (message.header.frame_id != 'map' or not 0 < info.resolution
+                    or not 0 < info.width * info.height <= 1_000_000):
+                return
+            revision += 1
+            grid = dict(width=info.width, height=info.height, resolution=info.resolution,
+                        origin=pose(info.origin.position, info.origin.orientation),
+                        data=list(message.data), revision=revision)
+            with self.lock:
+                self.grid = grid
+
+        def retain(key, message):
+            current[key] = (message, time.monotonic())
+
+        def fresh(key, duration):
+            sample = current.get(key)
+            if sample and time.monotonic() - sample[1] <= duration:
+                return sample[0]
+            return None
+
+        def stamped(key, duration):
+            sample = fresh(key, duration)
+            if sample is not None:
+                age = (node.get_clock().now() - Time.from_msg(sample.header.stamp)).nanoseconds / 1e9
+                if 0 <= age <= duration:
+                    return sample
+            return None
+
+        def readiness(message):
+            try:
+                state = json.loads(message.data)
+                if isinstance(state, dict):
+                    self.readiness = state
+                    self.readiness_at = time.monotonic()
+            except ValueError:
+                pass
+
+        status_qos = qos_profile_action_status_default
+        node.create_subscription(OccupancyGrid, '/map', receive_map, status_qos)
+        for kind, topic, key in (
+            (LaserScan, '/scan', 'scan'), (Odometry, '/odom', 'odom'),
+            (RosPath, '/plan', 'global_plan'), (RosPath, '/local_plan', 'local_plan'),
+            (Twist, '/amr/nav2_cmd_vel', 'command'),
+        ):
+            node.create_subscription(kind, topic, lambda msg, k=key: retain(k, msg),
+                                     qos_profile_sensor_data)
+        node.create_subscription(String, '/amr/navigation_state', readiness, status_qos)
+        actions_types = dict(navigate_to_pose=NavigateToPose,
+                             navigate_through_poses=NavigateThroughPoses,
+                             follow_waypoints=FollowWaypoints)
+        for name, action_type in actions_types.items():
+            node.create_subscription(GoalStatusArray, '/' + name + '/_action/status',
+                                     lambda msg, k=name: retain(k, msg), status_qos)
+            node.create_subscription(action_type.Impl.FeedbackMessage, '/' + name + '/_action/feedback',
+                                     lambda msg, k=name + '_feedback': retain(k, msg),
+                                     qos_profile_sensor_data)
+
+        def lookup(frame, stamp):
+            try:
+                return tf.lookup_transform('map', frame, stamp).transform
+            except TransformException:
+                return None
+
+        def project_path(key):
+            msg = stamped(key, 2.)
+            if msg is None or not msg.poses:
+                return []
+            transform = None if msg.header.frame_id == 'map' else lookup(
+                msg.header.frame_id, Time.from_msg(msg.header.stamp))
+            if msg.header.frame_id != 'map' and transform is None:
+                return []
+            points = [(p.pose.position.x, p.pose.position.y)
+                      for p in msg.poses[::max(1, math.ceil(len(msg.poses) / 400))]]
+            return points if transform is None else [
+                transform_point(point, transform.translation, transform.rotation) for point in points
+            ]
+
+        def update():
+            scan = stamped('scan', .50)
+            odom = stamped('odom', .28)
+            requested = fresh('command', .23)
+            readiness_valid = (node.count_publishers('/amr/navigation_state') == 1
+                               and time.monotonic() - self.readiness_at < 6.)
+            status = self.readiness if readiness_valid else {}
+            recent_fault = (self.readiness if self.readiness and self.readiness.get('fault')
+                            and time.monotonic() - self.readiness_at < 60. else None)
+            active_codes = {1: 'accepted', 2: 'executing', 3: 'canceling'}
+            names = {**active_codes, 4: 'succeeded', 5: 'canceled', 6: 'aborted'}
+            actions, progress = {}, {}
+            for kind in actions_types:
+                msg = fresh(kind, 60.)
+                if msg and msg.status_list:
+                    action = max(msg.status_list, key=lambda item: (
+                        item.goal_info.stamp.sec, item.goal_info.stamp.nanosec))
+                    actions[kind] = names.get(action.status, 'unknown')
+                    feedback = fresh(kind + '_feedback', 2.)
+                    if (action.status in active_codes and feedback is not None
+                            and feedback.goal_id == action.goal_info.goal_id):
+                        feedback = feedback.feedback
+                        if kind == 'follow_waypoints':
+                            progress[kind] = dict(waypoint=feedback.current_waypoint + 1)
+                        else:
+                            eta = feedback.estimated_time_remaining
+                            progress[kind] = dict(distance_m=feedback.distance_remaining,
+                                                  eta_s=eta.sec + eta.nanosec / 1e9)
+                            if kind == 'navigate_through_poses':
+                                progress[kind]['remaining'] = feedback.number_of_poses_remaining
+            active = any(state in active_codes.values() for state in actions.values())
+            drive = status.get('drive', {})
+            ready = bool(status.get('ready')) and scan is not None and odom is not None
+            state = 'READY' if ready else 'NAVIGATION NOT READY'
+            if node.count_publishers('/scan') == 0 and node.count_publishers('/odom') == 0:
+                state = 'ROS DISCONNECTED'
+            elif recent_fault:
+                state = 'FAULT'
+            elif ready and active:
+                state = 'RUNNING' if drive.get('state') == 'RUNNING' else 'GOAL ACTIVE'
+            elif odom is not None and drive.get('stop_verified') and not active and not ready:
+                state = 'STOPPED'
+            transform = lookup('base_link', Time.from_msg(odom.header.stamp)) if odom else None
+            scan_transform = lookup(scan.header.frame_id, Time.from_msg(scan.header.stamp)) if scan else None
+            points = []
+            if scan_transform is not None:
+                stride = max(1, math.ceil(len(scan.ranges) / 360))
+                for index in range(0, len(scan.ranges), stride):
+                    distance = scan.ranges[index]
+                    if math.isfinite(distance) and scan.range_min <= distance <= scan.range_max:
+                        angle = scan.angle_min + index * scan.angle_increment
+                        points.append(transform_point((distance * math.cos(angle), distance * math.sin(angle)),
+                                                      scan_transform.translation, scan_transform.rotation))
+            with self.lock:
+                self.sample = dict(
+                    state=state, ready=ready, reason=(recent_fault or status).get(
+                        'reason', 'No verified drive readiness'),
+                    pose=pose(transform.translation, transform.rotation) if transform else None,
+                    odometry=pose(odom.pose.pose.position, odom.pose.pose.orientation) if odom else None,
+                    velocity=[odom.twist.twist.linear.x, odom.twist.twist.angular.z] if odom else None,
+                    requested=[requested.linear.x, requested.angular.z] if requested else None,
+                    scan=points, lidar_available=scan_transform is not None,
+                    global_plan=project_path('global_plan'), local_plan=project_path('local_plan'),
+                    actions=actions, progress=progress, drive=drive,
+                    map_revision=self.grid['revision'] if self.grid else None,
+                )
+                if odom is not None:
+                    left, right = drive.get('measured_rpm') or (None, None)
+                    self.history.append(dict(
+                        timestamp=datetime.now(timezone.utc).isoformat(),
+                        source='ros2', odom_linear_mps=odom.twist.twist.linear.x,
+                        odom_angular_rad_s=odom.twist.twist.angular.z,
+                        requested_linear_mps=requested.linear.x if requested else None,
+                        requested_angular_rad_s=requested.angular.z if requested else None,
+                        left_rpm=left, right_rpm=right))
+        node.create_timer(.2, update)
+        try:
+            while not self.stopping.is_set():
+                executor.spin_once(timeout_sec=.1)
+        finally:
+            listener.unregister()
+            executor.shutdown()
+            node.destroy_node()
+            rclpy.try_shutdown(context=context)

@@ -1,5 +1,31 @@
 # PBL4 AMR Mission Control — Phase 5E.2 · Advanced Motion Tuning and Live Motion Analysis
 
+## Real ROS 2 monitoring on the Laptop
+
+Build once with `npm --prefix frontend run build`. Start the existing Pi
+and Laptop Humble launches, then run `./start-dashboard-ros.sh` from this
+checkout. The launcher sources Humble and uses public ROS domain 42
+unless `ROS_DOMAIN_ID` specifies another domain. Use the Python 3.10
+backend virtual environment on the Humble host. Headless navigation
+remains usable with RViz on another display or by turning RViz on for
+initial pose and goal selection.
+
+Open **https://192.168.1.7:8443** on the Laptop or phone. Trust the existing
+Caddy CA and use the existing authenticated LAN account. Both Observers
+and Operators can view the real occupancy map, robot pose, scan, plans,
+action progress and live drive feedback when available. CSV history is
+bounded to the current session. The Real ROS2 deployment monitors RViz
+missions and keeps motion and configuration endpoints disabled.
+Camera, IMU and battery await a real ROS interface.
+
+For the independent simulation use `./start-dashboard-lan.sh` with
+the same private HTTPS configuration, or `./start-dashboard.sh` for
+loopback development. Stop the active launcher before selecting the
+other mode. Restarting the Dashboard opens no control publisher and
+loads no physical missions. To roll back the Dashboard, stop it and
+rebuild revision `6427910`. Account, SQLite and TLS paths are preserved.
+
+
 A simulation-only industrial robot dashboard built with React, TypeScript, Vite, Tailwind CSS, Recharts and FastAPI. No ROS, serial, GPIO, camera or motor interfaces are imported or opened. All controls, encoder readings and health values are simulated.
 
 ## Phase 5E.2 · Advanced motion tuning and live motion analysis

@@ -26,6 +26,20 @@ operations_adapter = TypeAdapter(ControlCommand | NavigationCommand | WaypointCo
 @asynccontextmanager
 async def lifespan(app):
     app.state.security = Security()
+    mode = os.getenv('PBL4_ROBOT_MODE', 'simulation')
+    if mode not in ('simulation', 'ros2'):
+        raise ValueError('PBL4_ROBOT_MODE must be simulation or ros2')
+    app.state.ros = None
+    if mode == 'ros2':
+        if not app.state.security.lan:
+            raise ValueError('REAL ROS2 requires authenticated HTTPS LAN mode')
+        from .ros_monitor import RosMonitor
+        app.state.ros = RosMonitor()
+        try:
+            yield
+        finally:
+            app.state.ros.close()
+        return
     path = os.getenv("ROBOT_CONFIG_PATH", str(Path(__file__).resolve().parents[1] / "data" / "robot-config.json"))
     store = None if path == ":memory:" else ConfigurationStore(path)
     database = os.getenv("MISSION_DB_PATH", str(Path(__file__).resolve().parents[1] / "data" / "missions.sqlite3"))
@@ -103,7 +117,45 @@ async def logout(request:Request):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "simulation": True, "hardware_enabled": False}
+    return {"status": "ok", "simulation": app.state.ros is None, "hardware_enabled": False}
+
+
+@app.get("/api/ros/map")
+async def ros_map():
+    monitor = app.state.ros
+    grid = monitor.map() if monitor is not None else None
+    if grid is None:
+        raise HTTPException(404, 'ROS occupancy grid unavailable')
+    return grid
+
+
+@app.get("/api/ros/history")
+async def ros_history():
+    monitor = app.state.ros
+    if monitor is None:
+        raise HTTPException(404, 'ROS history unavailable')
+    rows = monitor.samples()
+    columns = ['timestamp', 'source', 'odom_linear_mps', 'odom_angular_rad_s',
+               'requested_linear_mps', 'requested_angular_rad_s', 'left_rpm', 'right_rpm']
+    return Response(csv_export(rows, columns), media_type='text/csv',
+                    headers={'Content-Disposition': 'attachment; filename="pbl4-ros2.csv"'})
+
+
+@app.websocket("/ws/ros")
+async def ros_telemetry(socket: WebSocket):
+    monitor = app.state.ros
+    security = app.state.security
+    if monitor is None or not security.authenticated(socket):
+        await socket.close(code=1008)
+        return
+    await socket.accept()
+    try:
+        while security.authenticated(socket):
+            await socket.send_json(monitor.snapshot())
+            await asyncio.sleep(.2)
+        await socket.close(code=1008)
+    except (WebSocketDisconnect, RuntimeError, OSError):
+        pass
 
 @app.get("/api/robot/status")
 async def status():

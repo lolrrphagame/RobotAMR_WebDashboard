@@ -106,6 +106,12 @@ class SecurityMiddleware:
         if origin and origin not in security.origins:return await reject(403,'Origin is not allowed')
         from starlette.requests import HTTPConnection
         connection=HTTPConnection(scope)
+        if getattr(scope['app'].state, 'ros', None) is not None:
+            path = scope['path']
+            if ((scope['type'] == 'websocket' and path != '/ws/ros')
+                    or (path.startswith('/api/') and path not in
+                        ('/api/health', '/api/ros/map', '/api/ros/history') and not path.startswith('/api/auth/'))):
+                return await reject(404, 'Endpoint unavailable in REAL ROS2 monitor mode')
         if scope['type']=='websocket':
             if security.lan and not origin:return await reject(403,'WebSocket Origin required')
             if security.lan and not security.authenticated(connection):return await reject(401,'Authentication required')

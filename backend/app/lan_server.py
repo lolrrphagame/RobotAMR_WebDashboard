@@ -126,7 +126,8 @@ def serve(config):
             raise ValueError('Timed out waiting for Caddy HTTPS listener')
         print(f'PBL4 HTTPS LAN dashboard: {config.origin}', flush=True)
         print(f'Caddy private bind: {config.bind}:{config.https_port} ({config.values["LAN_BIND_IP"]} configuration)', flush=True)
-        print(f'SIMULATION ONLY · supervisor PID {os.getpid()} · backend 127.0.0.1:{config.backend_port} · one worker', flush=True)
+        mode = 'REAL ROS2 MONITOR' if env.get('PBL4_ROBOT_MODE') == 'ros2' else 'SIMULATION ONLY'
+        print(f'{mode} · supervisor PID {os.getpid()} · backend 127.0.0.1:{config.backend_port} · one worker', flush=True)
         print('Ctrl+C / SIGTERM to this supervisor stops proxy then backend and closes SQLite.', flush=True)
         if config.values.get('TLS_MODE', 'internal') == 'internal':
             print(f'Public CA certificate (trust manually): {config.state}/data/caddy/pki/authorities/local/root.crt', flush=True)

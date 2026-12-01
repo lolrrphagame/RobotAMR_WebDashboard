@@ -1,6 +1,6 @@
 import { laserWorldPoints } from "../sensors";
 import type { LidarFrame } from "../sensors";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Crosshair,
   Hand,
@@ -9,9 +9,49 @@ import {
   MousePointer2,
   Plus,
 } from "lucide-react";
-import type { Goal, OccupancyGrid, Telemetry } from "../types";
+import type { Goal, OccupancyGrid, Pose, Telemetry } from "../types";
 
 type Tool = "goal" | "heading" | "pan";
+type Point = [number, number];
+export type LiveLayers = {
+  pose: Pose | null;
+  scan: Point[];
+  global_plan: Point[];
+  local_plan: Point[];
+};
+
+function occupancyRuns(grid: OccupancyGrid) {
+  const paths = { unknown: "", occupied: "" };
+  for (let row = 0; row < grid.height; row++) {
+    for (let start = 0; start < grid.width;) {
+      const cell = grid.data[row * grid.width + start];
+      const kind = cell < 0 ? "unknown" : cell >= 50 ? "occupied" : null;
+      let end = start + 1;
+      while (end < grid.width) {
+        const next = grid.data[row * grid.width + end];
+        if ((next < 0 ? "unknown" : next >= 50 ? "occupied" : null) !== kind) break;
+        end++;
+      }
+      if (kind) {
+        const length = end - start;
+        paths[kind] += `M${start},${-row - 1}h${length}v1h-${length}z`;
+      }
+      start = end;
+    }
+  }
+  return paths;
+}
+
+function mapBounds(grid: OccupancyGrid) {
+  const { x, y, yaw } = grid.origin;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const w = grid.width * grid.resolution, h = grid.height * grid.resolution;
+  return {
+    center: { x: x + (w * c - h * s) / 2, y: -y - (w * s + h * c) / 2 },
+    width: Math.abs(w * c) + Math.abs(h * s),
+    height: Math.abs(w * s) + Math.abs(h * c),
+  };
+}
 export function NavigationMap({
   grid,
   data,
@@ -19,6 +59,7 @@ export function NavigationMap({
   onSelect,
   disabled,
   lidar,
+  live,
 }: {
   grid: OccupancyGrid;
   data: Telemetry | null;
@@ -26,6 +67,7 @@ export function NavigationMap({
   onSelect: (goal: Goal) => void;
   disabled: boolean;
   lidar: LidarFrame | null;
+  live?: LiveLayers;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{
@@ -35,27 +77,30 @@ export function NavigationMap({
     cy: number;
     moved: boolean;
   } | null>(null);
-  const [tool, setTool] = useState<Tool>("goal");
+  const [tool, setTool] = useState<Tool>(live ? "pan" : "goal");
   const [zoom, setZoom] = useState(1);
-  const [center, setCenter] = useState({ x: 4, y: -3 });
-  const vw = 9.2 / zoom,
-    vh = 6.9 / zoom;
+  const bounds = useMemo(() => mapBounds(grid), [grid]);
+  const paths = useMemo(() => live ? occupancyRuns(grid) : null, [grid, Boolean(live)]);
+  const homeView = live ? bounds.center : { x: 4, y: -3 };
+  const [center, setCenter] = useState(homeView);
+  const vw = (live ? Math.max(bounds.width * 1.1, bounds.height * 1.45) : 9.2) / zoom;
+  const vh = live ? vw * .75 : 6.9 / zoom;
   const points = (list: [number, number][]) =>
     list.map(([x, y]) => `${x},${-y}`).join(" ");
   const heading = selected ?? data?.navigation.destination;
-  const pose = data?.pose;
+  const pose = live?.pose ?? data?.pose;
   return (
     <section className="panel map-panel">
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">VIRTUAL WAREHOUSE / MAP FRAME</span>
+          <span className="eyebrow">{live ? "ROS 2 / MAP FRAME" : "VIRTUAL WAREHOUSE / MAP FRAME"}</span>
           <h2>Navigation workspace</h2>
         </div>
-        <span className="tag">SIMULATED GRID</span>
+        <span className="tag">{live ? "LIVE OCCUPANCY GRID" : "SIMULATED GRID"}</span>
       </div>
       <div className="map-toolbar">
         <div className="tool-group">
-          <button
+          {!live && <><button
             className={tool === "goal" ? "active" : ""}
             onClick={() => setTool("goal")}
             title="Click to select destination"
@@ -71,7 +116,7 @@ export function NavigationMap({
           >
             <Crosshair size={15} />
             Heading
-          </button>
+          </button></>}
           <button
             className={tool === "pan" ? "active" : ""}
             onClick={() => setTool("pan")}
@@ -97,7 +142,7 @@ export function NavigationMap({
             aria-label="Reset map view"
             onClick={() => {
               setZoom(1);
-              setCenter({ x: 4, y: -3 });
+              setCenter(homeView);
             }}
           >
             <Maximize size={16} />
@@ -110,7 +155,7 @@ export function NavigationMap({
         className={`navigation-map tool-${tool}`}
         viewBox={`${center.x - vw / 2} ${center.y - vh / 2} ${vw} ${vh}`}
         role="img"
-        aria-label="Interactive simulated occupancy map. Click a free area to choose a destination; drag to pan. Numeric destination inputs are also available."
+        aria-label={live ? "ROS occupancy map. Drag to pan." : "Interactive simulated occupancy map. Click a free area to choose a destination; drag to pan. Numeric destination inputs are also available."}
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           svg.current?.setPointerCapture(e.pointerId);
@@ -190,6 +235,13 @@ export function NavigationMap({
             <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--map-goal)" />
           </marker>
         </defs>
+        {live && paths ? (
+          <g transform={`translate(${grid.origin.x} ${-grid.origin.y}) rotate(${-grid.origin.yaw * 180 / Math.PI}) scale(${grid.resolution})`}>
+            <rect y={-grid.height} width={grid.width} height={grid.height} fill="var(--map-surface)" />
+            <path d={paths.unknown} fill="var(--map-unknown)" />
+            <path d={paths.occupied} fill="var(--map-occupied)" />
+          </g>
+        ) : <>
         <rect x="0" y="-6" width="8" height="6" fill="var(--map-surface)" />
         <rect x="0" y="-6" width="8" height="6" fill="url(#nav-grid)" />
         {grid.data.map(
@@ -252,6 +304,14 @@ export function NavigationMap({
             </text>
           </g>
         ))}
+        </>}
+        {live && <>
+          <polyline points={points(live.global_plan)} fill="none" stroke="var(--map-path)" strokeWidth=".04" />
+          <polyline points={points(live.local_plan)} fill="none" stroke="var(--map-goal)" strokeWidth=".03" />
+          <g data-testid="real-lidar-overlay" pointerEvents="none">
+            {live.scan.map(([x, y], i) => <circle key={i} cx={x} cy={-y} r=".025" fill="var(--lidar-point)" />)}
+          </g>
+        </>}
         {data && (
           <>
             <polyline
@@ -359,7 +419,7 @@ export function NavigationMap({
         )}
         {pose && (
           <g
-            data-testid="virtual-robot"
+            data-testid={live ? "real-robot" : "virtual-robot"}
             transform={`translate(${pose.x} ${-pose.y}) rotate(${(-pose.yaw * 180) / Math.PI})`}
           >
             <circle

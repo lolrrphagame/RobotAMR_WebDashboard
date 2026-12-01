@@ -53,6 +53,7 @@ const SensorsPage = lazy(() =>
   import("./components/SensorsPage").then((m) => ({ default: m.SensorsPage })),
 );
 import { useRobot } from "./hooks/useRobot";
+import { RealDashboard } from "./components/RealDashboard";
 const pages = [
   { name: "Overview", icon: LayoutDashboard },
   { name: "Manual Control", icon: Compass },
@@ -525,10 +526,26 @@ function Dashboard() {
     </div>
   );
 }
+function RobotMode() {
+  const [simulation, setSimulation] = useState<boolean | null>(null);
+  useEffect(() => {
+    const request = new AbortController();
+    fetch("/api/health", { signal: request.signal })
+      .then(async (response) => {
+        if (!response.ok) throw Error("Backend health unavailable");
+        const data = await response.json();
+        setSimulation(data.simulation === true);
+      }).catch(() => {});
+    return () => request.abort();
+  }, []);
+  if (simulation === null) return <p role="status">Waiting for dashboard backend</p>;
+  return simulation ? <Dashboard /> : <RealDashboard />;
+}
+
 export default function App() {
   return (
     <AuthBoundary>
-      <Dashboard />
+      <RobotMode />
     </AuthBoundary>
   );
 }

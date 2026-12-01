@@ -153,3 +153,42 @@ def test_backup_and_legacy_schema_preserve_data(tmp_path):
     assert (tmp_path/'backup'/'robot-config.json').read_bytes()==config.read_bytes()
     with pytest.raises(ValueError):backup(tmp_path/'backup',path,config)
     store.close()
+
+
+def test_real_monitor_requires_https_and_never_serves_simulated_motion(monkeypatch, tmp_path):
+    from app.accounts import AccountStore
+    from app import ros_monitor
+
+    class Monitor:
+        def snapshot(self):
+            return {'state': 'NAVIGATION NOT READY', 'pose': None}
+
+        def map(self):
+            return {'width': 3, 'height': 2, 'origin': {'x': -3, 'y': 1, 'yaw': 1.57}}
+
+        def close(self):
+            pass
+
+    monkeypatch.setenv('PBL4_ROBOT_MODE', 'ros2')
+    monkeypatch.setenv('APP_MODE', 'local')
+    with pytest.raises(ValueError, match='HTTPS'):
+        with TestClient(app):
+            pass
+    monkeypatch.setattr(ros_monitor, 'RosMonitor', Monitor)
+    accounts = AccountStore(tmp_path / 'accounts.json')
+    accounts.create('viewer', 'observer', password_hash('observer-password'))
+    monkeypatch.setenv('ACCOUNT_STORE_PATH', str(accounts.path))
+    monkeypatch.setenv('APP_MODE', 'lan')
+    monkeypatch.setenv('ALLOWED_HOSTS', 'robot.test')
+    monkeypatch.setenv('ALLOWED_ORIGINS', 'https://robot.test')
+    headers = {'origin': 'https://robot.test'}
+    with TestClient(app, base_url='https://robot.test') as client:
+        assert client.get('/api/health').json()['simulation'] is False
+        assert client.get('/api/ros/map').status_code == 401
+        assert client.post('/api/auth/login', headers=headers,
+                           json={'username': 'viewer', 'password': 'observer-password'}).is_success
+        assert client.get('/api/ros/map').json()['origin']['yaw'] == 1.57
+        assert client.post('/api/missions', headers=headers, json={}).status_code == 404
+        for _ in range(2):  # reconnect never enters the simulator command socket
+            with client.websocket_connect('wss://robot.test/ws/ros', headers=headers) as ws:
+                assert ws.receive_json()['state'] == 'NAVIGATION NOT READY'

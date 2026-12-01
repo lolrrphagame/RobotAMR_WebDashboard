@@ -189,7 +189,7 @@ export function AuthBoundary({ children }: { children: ReactNode }) {
         <div className="login-safety">
           <ShieldCheck size={17} />
           <span>
-            SIMULATION ONLY · Private HTTPS access
+            Private HTTPS access
             <br />
             Accounts are provisioned by the lab administrator.
           </span>
