@@ -154,8 +154,9 @@ export function RealDashboard() {
           </li>)}</ol>
         <h2>Navigation speed</h2>
         <label>Requested cap <select disabled={!canMove}
-          value={sample?.nav_speed ?? .05}
+          value={sample?.nav_speed ?? ""}
           onChange={event => send("speed", { value: Number(event.target.value) })}>
+          <option value="" disabled>Awaiting Nav2 cap</option>
           <option value={.045}>0.045 m/s</option><option value={.05}>0.050 m/s</option>
         </select></label>
         <p>Manual hold-to-drive is unavailable. Use the physical E-stop for emergencies.</p>

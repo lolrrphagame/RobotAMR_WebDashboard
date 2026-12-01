@@ -73,7 +73,7 @@ class RosControl:
     def __init__(self, node, monitor, active_goals):
         from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
         from nav2_msgs.action import NavigateThroughPoses, NavigateToPose
-        from rcl_interfaces.srv import SetParameters
+        from rcl_interfaces.srv import GetParameters, SetParameters
         from rclpy.action import ActionClient
         from unique_identifier_msgs.msg import UUID
 
@@ -86,11 +86,13 @@ class RosControl:
         self.waypoints = ActionClient(node, self.route, '/navigate_through_poses')
         self.initial = node.create_publisher(self.initial_message, '/initialpose', 10)
         self.parameters = node.create_client(SetParameters, '/controller_server/set_parameters')
+        self.read_parameters = node.create_client(GetParameters, '/controller_server/get_parameters')
+        self.next_speed_query = 0.
         self.task = self.owner = self.lease = self.handle = self.result = None
         self.last_result = None
         self.stop_after = time.monotonic()
         self.setting_speed = None
-        self.speed = .05
+        self.speed = None
         node.create_timer(.05, self.tick)
 
     def submit(self, operation, payload, owner):
@@ -102,7 +104,13 @@ class RosControl:
         return result
 
     def tick(self):
-        if self.owner and (not self.owner.valid() or not self.monitor.snapshot().get('web_control')):
+        web_control = self.monitor.snapshot().get('web_control')
+        if self.speed is None and web_control and time.monotonic() >= self.next_speed_query:
+            self.next_speed_query = time.monotonic() + 2.
+            if self.read_parameters.service_is_ready():
+                request = self.read_parameters.srv_type.Request(names=['FollowPath.desired_linear_vel'])
+                self.read_parameters.call_async(request).add_done_callback(self.speed_read)
+        if self.owner and (not self.owner.valid() or not web_control):
             self.stop()
         elif self.lease is not None:
             try:
@@ -119,6 +127,12 @@ class RosControl:
             result.set_result(self.command(operation, payload, owner))
         except (ValueError, OSError, RuntimeError) as exc:
             result.set_exception(exc)
+
+    def speed_read(self, future):
+        if future.exception() is None:
+            values = future.result().values
+            if self.speed is None and values and values[0].type == 3:
+                self.speed = values[0].double_value
 
     def stop(self):
         if self.lease is not None:
