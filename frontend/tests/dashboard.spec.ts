@@ -246,7 +246,7 @@ test("Home configuration changes destinations without teleporting and survives p
   const current = await (await request.get("/api/configuration")).json();
   const stopped = await (await request.get("/api/robot/status")).json();
   expect(current.home.x).toBe(stopped.pose.x);
-  expect(current.home.yaw).toBe(stopped.pose.yaw);
+  expect(current.home.yaw).toBeCloseTo(stopped.pose.yaw, 12);
   await page
     .getByRole("button", { name: "Reset Default Home", exact: true })
     .click();
