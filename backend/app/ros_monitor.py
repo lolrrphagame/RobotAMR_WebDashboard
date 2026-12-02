@@ -35,9 +35,9 @@ class RosMonitor:
         self.stopping = threading.Event()
         self.grid = None
         self.sample = {}
+        self.sample_at = 0.
         self.history = deque(maxlen=600)
         self.readiness = None
-        self.readiness_at = 0.
         self.drive_report_at = 0.
         self.error = None
         self.control = None
@@ -50,8 +50,9 @@ class RosMonitor:
 
     def snapshot(self):
         with self.lock:
-            return self.sample or dict(state='ROS DISCONNECTED',
-                                       reason=self.error or 'Waiting for ROS 2')
+            if self.sample and time.monotonic() - self.sample_at < .6:
+                return self.sample
+            return dict(state='ROS DISCONNECTED', reason=self.error or 'Waiting for fresh ROS 2 data')
 
     def samples(self):
         with self.lock:
@@ -127,11 +128,11 @@ class RosMonitor:
                 return sample[0]
             return None
 
-        def stamped(key, duration):
+        def stamped(key, duration, skew=0.):
             sample = fresh(key, duration)
             if sample is not None:
                 age = (node.get_clock().now() - Time.from_msg(sample.header.stamp)).nanoseconds / 1e9
-                if 0 <= age <= duration:
+                if -skew <= age <= duration:
                     return sample
             return None
 
@@ -140,7 +141,6 @@ class RosMonitor:
                 state = json.loads(message.data)
                 if isinstance(state, dict):
                     self.readiness = state
-                    self.readiness_at = time.monotonic()
                     stamp = state.get('sent_monotonic_ns')
                     self.drive_report_at = stamp / 1e9 if type(stamp) is int else 0.
             except ValueError:
@@ -199,13 +199,15 @@ class RosMonitor:
 
         def update():
             scan = stamped('scan', .50)
-            odom = stamped('odom', .28)
+            odom = stamped('odom', .28, skew=.02)
             requested = fresh('command', .23)
+            live_status = self.readiness or {}
+            # The native velocity gate is local and reports its own monotonic send time.
+            # A delayed DDS callback must not extend drive readiness.
             readiness_valid = (node.count_publishers('/amr/navigation_state') == 1
-                               and time.monotonic() - self.readiness_at < 6.)
-            status = self.readiness if readiness_valid else {}
-            recent_fault = (self.readiness if self.readiness and self.readiness.get('fault')
-                            and time.monotonic() - self.readiness_at < 60. else None)
+                               and 0. <= time.monotonic() - self.drive_report_at < .4)
+            status = live_status if readiness_valid else {}
+            recent_fault = status if status.get('fault') else None
             active_codes = {1: 'accepted', 2: 'executing', 3: 'canceling'}
             names = {**active_codes, 4: 'succeeded', 5: 'canceled', 6: 'aborted'}
             actions, progress = {}, {}
@@ -230,10 +232,15 @@ class RosMonitor:
                                 progress[kind]['remaining'] = feedback.number_of_poses_remaining
             active = any(state in active_codes.values() for state in actions.values())
             drive = dict(status.get('drive', {}))
+            velocity = [odom.twist.twist.linear.x, odom.twist.twist.angular.z] if odom else None
             if status.get('web_control') and (
-                    self.control.owner is not None or self.drive_report_at < self.control.stop_after):
+                    self.control.owner is not None or self.drive_report_at < self.control.stop_after
+                    or velocity is None or any(abs(value) > .001 for value in velocity)):
                 drive['stop_verified'] = False
-            ready = bool(status.get('ready')) and scan is not None and odom is not None
+            ready = bool(status.get('ready'))
+            if ready and status.get('web_control'):
+                ready = (self.control.navigate.server_is_ready()
+                         and self.control.waypoints.server_is_ready())
             state = 'READY' if ready else 'NAVIGATION NOT READY'
             if node.count_publishers('/scan') == 0 and node.count_publishers('/odom') == 0:
                 state = 'ROS DISCONNECTED'
@@ -255,12 +262,13 @@ class RosMonitor:
                         points.append(transform_point((distance * math.cos(angle), distance * math.sin(angle)),
                                                       scan_transform.translation, scan_transform.rotation))
             with self.lock:
+                self.sample_at = time.monotonic()
                 self.sample = dict(
                     state=state, ready=ready, reason=(recent_fault or status).get(
                         'reason', 'No verified drive readiness'),
                     pose=pose(transform.translation, transform.rotation) if transform else None,
                     odometry=pose(odom.pose.pose.position, odom.pose.pose.orientation) if odom else None,
-                    velocity=[odom.twist.twist.linear.x, odom.twist.twist.angular.z] if odom else None,
+                    velocity=velocity,
                     requested=[requested.linear.x, requested.angular.z] if requested else None,
                     scan=points, lidar_available=scan_transform is not None,
                     global_plan=project_path('global_plan'), local_plan=project_path('local_plan'),

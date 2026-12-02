@@ -1,22 +1,20 @@
 # PBL4 AMR Mission Control — Phase 5E.2 · Advanced Motion Tuning and Live Motion Analysis
 
-## Real ROS 2 monitoring on the Laptop
+## Real ROS 2 on the Laptop
 
-Build once with `npm --prefix frontend run build`. Start the existing Pi
-and Laptop Humble launches, then run `./start-dashboard-ros.sh` from this
-checkout. The launcher sources Humble and uses public ROS domain 42
+Build once with `npm --prefix frontend run build`. Start the Pi4 and Laptop Humble launches in the AMR quick start, then run `./start-dashboard-ros.sh` from this
+checkout. The launcher sources Humble and uses shared ROS domain 42
 unless `ROS_DOMAIN_ID` specifies another domain. Use the Python 3.10
 backend virtual environment on the Humble host. Headless navigation
-remains usable with RViz on another display or by turning RViz on for
-initial pose and goal selection.
+remains usable with RViz on another display or with exclusive Web control.
 
-Open **https://192.168.1.7:8443** on the Laptop or phone. Trust the existing
+Open **https://192.168.1.9:8443** on the Laptop or phone. Trust the existing
 Caddy CA and use the existing authenticated LAN account. Both Observers
 and Operators can view the real occupancy map, robot pose, scan, plans,
 action progress and live drive feedback when available. CSV history is
 bounded to the current session. The default Real ROS2 deployment monitors RViz missions. After physical
 acceptance, append `web_control:=true rviz:=false` to the Laptop Nav2
-launch to select exclusive Web control. The Web backend and Nav2 source
+launch to select exclusive Web control. The Web backend and Navigation velocity node
 run as the same Linux user on the Laptop. Operators can set initial pose,
 send a native Goal, run a named route, use Home, request STOP or Cancel,
 and choose the stationary Nav2 cap of 0.045 or 0.050 m/s. Named positions
@@ -29,11 +27,13 @@ the same private HTTPS configuration, or `./start-dashboard.sh` for
 loopback development. Stop the active launcher before selecting the
 other mode. Restarting the Dashboard never submits or resumes a mission. A live
 native Web task loses drive admission on authenticated connection loss,
-process death, or task lease expiry. To roll back the Dashboard, stop it and
-rebuild revision `8c0deb2`. Account, SQLite and TLS paths are preserved.
+process death, or task lease expiry. On a feedback interruption, wait for READY
+and send a new task. To roll back this change, stop the Dashboard and rebuild
+revision `9b730c3`. The account, SQLite and Caddy CA paths are independent of
+the checkout.
 
 
-A simulation-only industrial robot dashboard built with React, TypeScript, Vite, Tailwind CSS, Recharts and FastAPI. No ROS, serial, GPIO, camera or motor interfaces are imported or opened. All controls, encoder readings and health values are simulated.
+Simulation uses React, TypeScript, Vite, Tailwind CSS, Recharts and FastAPI. In Simulation mode, the simulator supplies control, encoder and health data.
 
 ## Phase 5E.2 · Advanced motion tuning and live motion analysis
 

@@ -161,7 +161,7 @@ class RosControl:
             self.stop()
             return 'Cancel requested; wait for measured STOP'
         if state.get('web_control') is not True:
-            raise ValueError('Launch Navigation with web_control:=true after acceptance')
+            raise ValueError('Web does not currently own Navigation. Start the Laptop with web_control:=true.')
         if (self.owner is not None or self.setting_speed is not None or self.active_goals()
                 or state.get('drive', {}).get('stop_verified') is not True):
             raise ValueError('Verified STOP with no active goal is required')
