@@ -27,7 +27,7 @@ const MissionsPage = lazy(() =>
   })),
 );
 import { OperatorSession } from "./components/OperatorSession";
-import { AuthBoundary } from "./components/AuthBoundary";
+import { AuthBoundary, useSession } from "./components/AuthBoundary";
 import { ThemeSelector, ThemePreferences } from "./theme/ThemeSelector";
 
 const DiagnosticsPage = lazy(() =>
@@ -53,7 +53,9 @@ const SensorsPage = lazy(() =>
   import("./components/SensorsPage").then((m) => ({ default: m.SensorsPage })),
 );
 import { useRobot } from "./hooks/useRobot";
-import { RealDashboard } from "./components/RealDashboard";
+import { useRosRobot } from "./hooks/useRosRobot";
+import type { Goal } from "./types";
+import { RosDriveStatus } from "./components/diagnostics/RosDriveStatus";
 const pages = [
   { name: "Overview", icon: LayoutDashboard },
   { name: "Manual Control", icon: Compass },
@@ -67,7 +69,12 @@ const pagePath = (name: string) =>
   "/" + name.toLowerCase().replaceAll(" ", "-");
 const pageFromPath = () =>
   pages.find((p) => pagePath(p.name) === location.pathname)?.name ?? "Overview";
-function Dashboard() {
+function Dashboard({ simulation }: { simulation: boolean }) {
+  const ros = useRosRobot(!simulation);
+  const real = simulation ? undefined : ros;
+  const [goal, setGoal] = useState<Goal | null>(null);
+  const selection = { goal, set: setGoal };
+  const rosSample = real?.sample;
   const [page, setPage] = useState(pageFromPath);
   useEffect(() => {
     const navigate = () => setPage(pageFromPath());
@@ -75,21 +82,25 @@ function Dashboard() {
     return () => window.removeEventListener("popstate", navigate);
   }, []);
   const {
-    operator,
+    operator: simOperator,
     data,
-    history,
-    connection,
+    history: simHistory,
+    connection: simConnection,
     error,
-    historyError,
+    historyError: simHistoryError,
     send,
     stop,
     release,
-  } = useRobot();
-  const sensors = useSensors(page === "Sensors" || page === "Navigation");
+  } = useRobot(simulation);
+  const sensors = useSensors(simulation && (page === "Sensors" || page === "Navigation"));
+  const operator = real?.operator ?? simOperator;
+  const history = real?.history ?? simHistory;
+  const historyError = real?.historyError ?? simHistoryError;
+  const connection = real?.connection ?? simConnection;
   const connected = connection === "connected";
   const live = connected ? data : null;
   const value = (n: number | undefined, decimals = 2) =>
-    n === undefined ? "—" : n.toFixed(decimals);
+    typeof n !== "number" || !Number.isFinite(n) ? "—" : n.toFixed(decimals);
   const health = live?.health;
   return (
     <div className="app-shell">
@@ -126,13 +137,10 @@ function Dashboard() {
         <div className="sidebar-bottom">
           <div className="simulation-card">
             <ShieldCheck size={21} />
-            <strong>Safe simulation</strong>
-            <p>
-              Virtual robot environment.
-              <br />
-              Hardware is never connected.
-            </p>
-            <span className="tag">SIMULATION ONLY</span>
+            <strong>{real ? "Real robot" : "Safe simulation"}</strong>
+            {real ? <p>ROS 2 Humble<br />{rosSample?.web_control ? "Exclusive Web Control" : "RViz monitoring"}</p>
+              : <p>Virtual robot environment.<br />Hardware is never connected.</p>}
+            <span className="tag">{real ? "REAL ROBOT" : "SIMULATION ONLY"}</span>
           </div>
           <div className="lab-footer">
             <span className="avatar">PL</span>
@@ -151,12 +159,12 @@ function Dashboard() {
           <div className="topbar-tools">
             <ThemeSelector />
             <span className="simulation-pill">
-              <ShieldCheck size={14} /> SIMULATION
+              <ShieldCheck size={14} /> {real ? "REAL ROBOT" : "SIMULATION"}
             </span>
             <span className={`connection ${connected ? "" : "offline"}`}>
               <span className="status-dot" />
               {connected
-                ? "Stream connected"
+                ? real ? "ROS 2 stream connected" : "Stream connected"
                 : connection === "connecting"
                   ? "Connecting…"
                   : "Disconnected"}
@@ -173,15 +181,15 @@ function Dashboard() {
             <div className="robot-badge">
               <Bot size={24} />
               <div>
-                AMR–01<small>Differential drive · Virtual robot</small>
+                AMR–01<small>Differential drive · {real ? "Real AMR" : "Virtual robot"}</small>
               </div>
             </div>
           </div>
           <div className="simulation-banner">
             <ShieldCheck size={18} />
             <span>
-              <strong>Simulation environment active.</strong> All telemetry and
-              controls are simulated. ROS 2, UART and GPIO are disabled.
+              {real ? <><strong>Real robot.</strong> {rosSample?.state ?? "Waiting for ROS 2"} · {rosSample?.web_control ? "Exclusive Web Control" : "RViz monitoring"}</>
+                : <><strong>Simulation environment active.</strong> All telemetry and controls are simulated. ROS 2, UART and GPIO are disabled.</>}
             </span>
             <span className="banner-phase">PHASE 5E.2</span>
           </div>
@@ -191,8 +199,8 @@ function Dashboard() {
               <span>
                 {error ||
                   (connection === "connecting"
-                    ? "Waiting for the simulation service…"
-                    : "Connection lost. Commands cleared; retrying every 2 seconds.")}{" "}
+                    ? real ? "Waiting for the ROS 2 telemetry stream…" : "Waiting for the simulation service…"
+                    : real ? "ROS 2 stream disconnected. Web commands unavailable." : "Connection lost. Commands cleared; retrying every 2 seconds.")}{" "}
                 {data && !connected
                   ? "Last telemetry is stale and hidden."
                   : ""}
@@ -203,7 +211,7 @@ function Dashboard() {
           <Suspense fallback={<p role="status">Loading view…</p>}>
             {(page === "Overview" || page === "Manual Control") && (
               <>
-                <MissionSummary data={live} />
+                {!real && <MissionSummary data={live} />}
                 {live?.mode === "AUTONOMOUS" && (
                   <div className="simulation-banner">
                     Manual driving is locked while an autonomous mission owns motion.
@@ -222,7 +230,7 @@ function Dashboard() {
                       Robot status <Wifi size={19} />
                     </div>
                     <div className="metric-value status-value">
-                      {connected ? (
+                      {connected && (!real || rosSample?.state !== "ROS DISCONNECTED") ? (
                         <>
                           <span className="status-dot" />
                           Online
@@ -233,9 +241,9 @@ function Dashboard() {
                     </div>
                     <div className="metric-footer">
                       <span data-testid="operating-mode">
-                        {live?.mode ?? "AWAITING CONNECTION"}
+                        {real ? rosSample?.state ?? "AWAITING CONNECTION" : live?.mode ?? "AWAITING CONNECTION"}
                       </span>
-                      <span>Control authority</span>
+                      <span>{real ? rosSample?.drive?.authority_state ?? "ROS 2" : "Control authority"}</span>
                     </div>
                   </article>
                   <article className="metric panel">
@@ -243,7 +251,7 @@ function Dashboard() {
                       Linear velocity <Gauge size={19} />
                     </div>
                     <div className="metric-value">
-                      {value(live?.linear_velocity)}
+                      {value(real ? rosSample?.velocity?.[0] : live?.linear_velocity)}
                       <small>m/s</small>
                     </div>
                     <div className="metric-footer">
@@ -255,7 +263,7 @@ function Dashboard() {
                       Angular velocity <Compass size={19} />
                     </div>
                     <div className="metric-value">
-                      {value(live?.angular_velocity)}
+                      {value(real ? rosSample?.velocity?.[1] : live?.angular_velocity)}
                       <small>rad/s</small>
                     </div>
                     <div className="metric-footer">
@@ -269,32 +277,34 @@ function Dashboard() {
                     <div className="wheel-values">
                       <div>
                         <small>LEFT</small>
-                        {value(live?.motors[0].actual_rpm, 1)}
+                        {value(real ? rosSample?.drive?.measured_rpm?.[0] : live?.motors[0].actual_rpm, 1)}
                         <em>RPM</em>
                       </div>
                       <div>
                         <small>RIGHT</small>
-                        {value(live?.motors[1].actual_rpm, 1)}
+                        {value(real ? rosSample?.drive?.measured_rpm?.[1] : live?.motors[1].actual_rpm, 1)}
                         <em>RPM</em>
                       </div>
                     </div>
                     <div className="metric-footer">
-                      Wheel response model<span>2 MOTORS</span>
+                      {real ? "Bridge feedback" : "Wheel response model"}<span>2 MOTORS</span>
                     </div>
                   </article>
                 </div>
                 <div className="operations-grid">
                   <div className="chart-stack">
                     <RpmChart
-                      history={connected ? history.slice(-150) : []}
+                      history={connected ? history.slice(real ? -75 : -150) : []}
+                      real={Boolean(real)}
                       motor="left"
                     />
                     <RpmChart
-                      history={connected ? history.slice(-150) : []}
+                      history={connected ? history.slice(real ? -75 : -150) : []}
+                      real={Boolean(real)}
                       motor="right"
                     />
                   </div>
-                  <ManualControl
+                  <ManualControl real={Boolean(real)}
                     readOnly={!operator}
                     connected={connected}
                     authority={live?.mode}
@@ -308,7 +318,7 @@ function Dashboard() {
             )}
             {page === "Overview" && (
               <div className="bottom-grid">
-                <section className="panel">
+                {real ? <RosDriveStatus sample={real.sample} /> : <section className="panel">
                   <div className="panel-heading">
                     <h2>
                       <Cpu size={18} />
@@ -366,7 +376,7 @@ function Dashboard() {
                       </div>
                     ))}
                   </div>
-                </section>
+                </section>}
                 <section className="panel encoder-panel">
                   <div className="panel-heading">
                     <h2>
@@ -385,17 +395,16 @@ function Dashboard() {
                         </small>
                       </span>
                       <strong>
-                        {live
-                          ? live.motors[index].encoder_count.toLocaleString()
-                          : "—"}
+                        {(real ? rosSample?.drive?.encoder_ticks?.[index] : live?.motors[index].encoder_count)?.toLocaleString() ?? "—"}
                         <small>counts</small>
                       </strong>
                     </div>
                   ))}
-                  <div className="encoder-note">
+                  <div className="encoder-note">{real ? "Signed encoder ticks from Motor Bridge" : <>
                     {live ? `${live.drive.encoder_cpr.toLocaleString()} counts / revolution` : "Encoder resolution unavailable"}
                     <br />
                     Signed quadrature count · simulated
+                  </>}
                   </div>
                 </section>
                 <section className="panel events-panel">
@@ -404,12 +413,11 @@ function Dashboard() {
                       <Terminal size={18} />
                       Event stream
                     </h2>
-                    <span className="tag">
-                      {live?.events.length ?? 0} EVENTS
-                    </span>
+                    <span className="tag">{real ? "NAV2" : `${live?.events.length ?? 0} EVENTS`}</span>
                   </div>
                   <div className="events" aria-label="Robot event logs">
-                    {!live && <p className="muted">Waiting for live events…</p>}
+                    {real ? <p>{rosSample?.reason ?? "Waiting for real robot status"}</p>
+                      : !live && <p className="muted">Waiting for live events…</p>}
                     {live?.events.map((event) => (
                       <div className="event" key={event.id}>
                         <span className={`event-dot ${event.level}`} />
@@ -430,16 +438,18 @@ function Dashboard() {
               <DiagnosticsPage
                 data={live}
                 history={history}
-                lastTimestamp={data?.timestamp}
+                lastTimestamp={real ? rosSample?.timestamp ?? history.at(-1)?.timestamp : data?.timestamp}
+                real={real}
                 historyError={historyError}
                 events={data?.events ?? []}
               />
             )}
             {page === "Missions" && (
-              <MissionsPage send={send} connected={connected && operator} />
+              <MissionsPage send={send} connected={connected && operator} real={real} selection={selection} />
             )}
             {page === "Sensors" && (
               <SensorsPage
+                real={real}
                 bundle={sensors.bundle}
                 connection={sensors.connection}
                 error={sensors.error}
@@ -447,7 +457,7 @@ function Dashboard() {
               />
             )}
             {page === "Navigation" && (
-              <NavigationPage
+              <NavigationPage real={real} selection={real ? selection : undefined}
                 lidar={
                   sensors.state === "READY" &&
                   sensors.bundle &&
@@ -464,8 +474,8 @@ function Dashboard() {
             {page === "Settings" && (
               <>
                 <ThemePreferences />
-                <MotionSettings data={live} operator={operator} />
-                <HomeConfiguration
+                <MotionSettings data={live} operator={operator} real={real} />
+                {!real && <><HomeConfiguration
                   readOnly={!operator}
                   data={live}
                   send={send}
@@ -504,19 +514,17 @@ function Dashboard() {
                     remains read-only. No hardware adapters are installed or
                     invoked.
                   </p>
-                </section>
+                </section></>}
               </>
             )}
           </Suspense>
           <footer className="page-footer">
             <span>
-              <ShieldCheck size={14} /> PBL4 AMR · Simulation sandbox
+              <ShieldCheck size={14} /> PBL4 AMR · {real ? "Real Robot" : "Simulation sandbox"}
             </span>
             <span>
-              <Timer size={14} /> Uptime{" "}
-              {live
-                ? `${Math.floor(live.uptime / 60)}m ${live.uptime % 60}s`
-                : "—"}
+              {simulation && <><Timer size={14} /> Uptime{" "}
+              {live ? `${Math.floor(live.uptime / 60)}m ${live.uptime % 60}s` : "—"}</>}
               <span className="footer-divider">|</span>
               <CircleHelp size={14} /> Phase 5E.2
             </span>
@@ -527,6 +535,7 @@ function Dashboard() {
   );
 }
 function RobotMode() {
+  const { session } = useSession();
   const [simulation, setSimulation] = useState<boolean | null>(null);
   useEffect(() => {
     const request = new AbortController();
@@ -539,7 +548,7 @@ function RobotMode() {
     return () => request.abort();
   }, []);
   if (simulation === null) return <p role="status">Waiting for dashboard backend</p>;
-  return simulation ? <Dashboard /> : <RealDashboard />;
+  return <Dashboard key={session.username} simulation={simulation} />;
 }
 
 export default function App() {

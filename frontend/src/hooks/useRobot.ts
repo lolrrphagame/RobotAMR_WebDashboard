@@ -7,7 +7,7 @@ import {
 } from "../utils/telemetry";
 import type { HistoryRecord, Command, Sample, Telemetry } from "../types";
 
-export function useRobot() {
+export function useRobot(enabled = true) {
   const [data, setData] = useState<Telemetry | null>(null);
   const [history, setHistory] = useState<Sample[]>([]);
   const [connection, setConnection] = useState<
@@ -34,6 +34,7 @@ export function useRobot() {
   const stop = useCallback(() => send({ type: "stop" }), [send]);
   const release = useCallback(() => send({ type: "release" }), [send]);
   useEffect(() => {
+    if (!enabled) return;
     let disposed = false;
     let retry: ReturnType<typeof setTimeout>;
     let lastMessage = Date.now();
@@ -200,7 +201,7 @@ export function useRobot() {
       window.removeEventListener("pagehide", release);
       document.removeEventListener("visibilitychange", hidden);
     };
-  }, [stop, release]);
+  }, [enabled, stop, release]);
   return {
     operator,
     data,

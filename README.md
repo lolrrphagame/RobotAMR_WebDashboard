@@ -9,18 +9,23 @@ backend virtual environment on the Humble host. Headless navigation
 remains usable with RViz on another display or with exclusive Web control.
 
 Open **https://192.168.1.9:8443** on the Laptop or phone. Trust the existing
-Caddy CA and use the existing authenticated LAN account. Both Observers
-and Operators can view the real occupancy map, robot pose, scan, plans,
-action progress and live drive feedback when available. CSV history is
-bounded to the current session. The default Real ROS2 deployment monitors RViz missions. After physical
+Caddy CA and use the existing authenticated LAN account. **REAL ROBOT**
+and **SIMULATION** use the same Phase 5E.2 layout, navigation and themes.
+Both Observers and Operators can view live velocity, wheel RPM and
+encoders in Overview, the ROS occupancy grid and Nav2 paths in
+Navigation, LiDAR and odometry in Sensors, and Bridge feedback and
+telemetry history in Diagnostics. CSV export uses the ROS history
+endpoint in Real Robot mode. The default Real ROS2 deployment monitors RViz missions. After physical
 acceptance, append `web_control:=true rviz:=false` to the Laptop Nav2
 launch to select exclusive Web control. The Web backend and Navigation velocity node
 run as the same Linux user on the Laptop. Operators can set initial pose,
 send a native Goal, run a named route, use Home, request STOP or Cancel,
 and choose the stationary Nav2 cap of 0.045 or 0.050 m/s. Named positions
-are retained in that browser for the signed-in account. Manual hold-to-drive
-remains unavailable in Real ROS2.
-Camera, IMU and battery await a real ROS interface.
+are retained in that browser for the signed-in account and appear under
+Missions and Navigation. Use Navigation for the AMCL initial pose and
+goal heading, and Settings for the two Nav2 speed caps. Manual Control
+shows disabled teleoperation controls on a real robot. Camera, IMU and
+battery display Unavailable until a ROS interface supplies them.
 
 For the independent simulation use `./start-dashboard-lan.sh` with
 the same private HTTPS configuration, or `./start-dashboard.sh` for
@@ -29,7 +34,7 @@ other mode. Restarting the Dashboard never submits or resumes a mission. A live
 native Web task loses drive admission on authenticated connection loss,
 process death, or task lease expiry. On a feedback interruption, wait for READY
 and send a new task. To roll back this change, stop the Dashboard and rebuild
-revision `9b730c3`. The account, SQLite and Caddy CA paths are independent of
+revision `0885ea0`. The account, SQLite and Caddy CA paths are independent of
 the checkout.
 
 

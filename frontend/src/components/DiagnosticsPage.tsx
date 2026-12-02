@@ -1,3 +1,5 @@
+import type { RosRobot } from "../hooks/useRosRobot";
+import { RosDriveStatus } from "./diagnostics/RosDriveStatus";
 import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
 import type { Sample, Telemetry } from "../types";
@@ -13,12 +15,14 @@ export function DiagnosticsPage({
   lastTimestamp,
   historyError,
   events,
+  real,
 }: {
   data: Telemetry | null;
   history: Sample[];
   lastTimestamp?: string;
   historyError: string;
   events: Telemetry["events"];
+  real?: RosRobot;
 }) {
   const [tab, setTab] = useState("Motors");
   const [now, setNow] = useState(Date.now());
@@ -36,8 +40,8 @@ export function DiagnosticsPage({
     setExporting(true);
     try {
       await downloadCsv(
-        "/api/diagnostics/history?format=csv",
-        "pbl4-telemetry.csv",
+        real ? "/api/ros/history" : "/api/diagnostics/history?format=csv",
+        real ? "pbl4-ros2.csv" : "pbl4-telemetry.csv",
       );
     } catch (e) {
       setError(String(e));
@@ -49,10 +53,10 @@ export function DiagnosticsPage({
     <div className="diagnostics-page">
       <div className="diagnostics-top">
         <div>
-          <span className="eyebrow">SIMULATION OBSERVABILITY</span>
+          <span className="eyebrow">{real ? "ROS 2 OBSERVABILITY" : "SIMULATION OBSERVABILITY"}</span>
           <p className="freshness" role="status">
-            {data && age !== null && age < 2000
-              ? "Live simulated stream"
+            {(real ? real.sample : data) && age !== null && age < 2000
+              ? real ? "Live ROS 2 stream" : "Live simulated stream"
               : "Disconnected or stale stream"}{" "}
             ·{" "}
             {age === null
@@ -103,11 +107,14 @@ export function DiagnosticsPage({
         role="tabpanel"
         aria-labelledby={`diagnostics-${tab.replaceAll(" ", "-")}`}
       >
-        {tab === "Motors" && <MotorDiagnostics data={data} history={history} />}
-        {tab === "Motion Analysis" && <MotionAnalysis history={history} />}
-        {tab === "System Health" && <SystemHealth history={history} />}
-        {tab === "Communication" && <Communication data={data} />}
-        {tab === "Events" && <Events events={events} />}
+        {tab === "Motors" && <MotorDiagnostics data={data} history={history} real={real} />}
+        {tab === "Motion Analysis" && <MotionAnalysis history={history} real={Boolean(real)} />}
+        {tab === "System Health" && <SystemHealth history={history} real={Boolean(real)} />}
+        {tab === "Communication" && (real ? <RosDriveStatus sample={real.sample} /> : <Communication data={data} />)}
+        {tab === "Events" && (real ? <section className="panel"><div className="panel-heading"><h2>Navigation status</h2></div>
+          <p className="diagnostic-footnote">{real.sample?.reason ?? "No status currently available"}</p>
+          {real.sample?.web_result && <p className="diagnostic-footnote">Latest Web task · {real.sample.web_result}</p>}
+        </section> : <Events events={events} />)}
       </div>
     </div>
   );

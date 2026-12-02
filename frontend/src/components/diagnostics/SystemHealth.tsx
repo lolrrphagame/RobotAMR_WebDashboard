@@ -9,14 +9,14 @@ import {
 } from "recharts";
 import type { Sample } from "../../types";
 import { withHistoryGaps } from "../../utils/telemetry";
-export function SystemHealth({ history }: { history: Sample[] }) {
+export function SystemHealth({ history, real = false }: { history: Sample[]; real?: boolean }) {
   const chartHistory = withHistoryGaps(history);
   return (
     <>
-      <div className="diagnostics-notice">
+      {!real && <div className="diagnostics-notice">
         SIMULATED SYSTEM HEALTH · Synthetic readings, not Raspberry Pi or
         battery sensor measurements.
-      </div>
+      </div>}
       <div className="system-history-grid">
         {[
           {
@@ -51,9 +51,9 @@ export function SystemHealth({ history }: { history: Sample[] }) {
           <section className="panel" key={key}>
             <div className="panel-heading">
               <h2>{label}</h2>
-              <span className="tag">SIMULATED / {unit}</span>
+              <span className="tag">{real ? "UNAVAILABLE" : `SIMULATED / ${unit}`}</span>
             </div>
-            <div className="health-history-chart">
+            {!real && <div className="health-history-chart">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart
                   data={chartHistory}
@@ -103,14 +103,14 @@ export function SystemHealth({ history }: { history: Sample[] }) {
                   />
                 </LineChart>
               </ResponsiveContainer>
-            </div>
+            </div>}
           </section>
         ))}
       </div>
-      <p className="diagnostic-footnote">
+      {!real && <p className="diagnostic-footnote">
         Up to 600 samples / approximately 60 seconds. Historical values remain
         historical if the stream disconnects; live readings are hidden.
-      </p>
+      </p>}
     </>
   );
 }

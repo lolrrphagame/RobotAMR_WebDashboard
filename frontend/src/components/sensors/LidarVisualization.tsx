@@ -1,12 +1,15 @@
+import type { RosSample } from "../../hooks/useRosRobot";
 import type { LidarFrame } from "../../sensors";
 export function LidarVisualization({
   frame,
   ready,
+  laser,
 }: {
   frame: LidarFrame | null;
   ready: boolean;
+  laser?: RosSample["laser"];
 }) {
-  const max = frame?.metadata.range_max ?? 5;
+  const max = laser?.range_max ?? frame?.metadata.range_max ?? 5;
   const point = (angle: number, range: number) => ({
     x: -range * Math.sin(angle),
     y: -range * Math.cos(angle),
@@ -15,9 +18,9 @@ export function LidarVisualization({
     <svg
       className="lidar-polar"
       data-testid="lidar-polar"
-      viewBox={`${-max - 0.7} ${-max - 0.7} ${2 * max + 1.4} ${max + 1.6}`}
+      viewBox={`${-max - 0.7} ${-max - 0.7} ${2 * max + 1.4} ${laser ? 2 * max + 1.4 : max + 1.6}`}
       role="img"
-      aria-label="Simulated 180 degree laser scan, forward up and positive angles to the left"
+      aria-label={laser ? "Live LiDAR scan, forward up" : "Simulated 180 degree laser scan, forward up and positive angles to the left"}
     >
       <defs>
         <radialGradient id="lidar-glow">
@@ -30,22 +33,22 @@ export function LidarVisualization({
         </radialGradient>
       </defs>
       <path
-        d={`M ${-max} 0 A ${max} ${max} 0 0 1 ${max} 0 L 0 0 Z`}
+        d={laser ? `M ${-max} 0 A ${max} ${max} 0 1 1 ${max} 0 A ${max} ${max} 0 1 1 ${-max} 0` : `M ${-max} 0 A ${max} ${max} 0 0 1 ${max} 0 L 0 0 Z`}
         fill="url(#lidar-glow)"
       />
-      {[1, 2, 3, 4, 5]
+      {(laser ? [max / 4, max / 2, 3 * max / 4, max] : [1, 2, 3, 4, 5])
         .filter((r) => r <= max)
         .map((r) => (
           <g key={r}>
             <path
-              d={`M ${-r} 0 A ${r} ${r} 0 0 1 ${r} 0`}
+              d={laser ? `M ${-r} 0 A ${r} ${r} 0 1 1 ${r} 0 A ${r} ${r} 0 1 1 ${-r} 0` : `M ${-r} 0 A ${r} ${r} 0 0 1 ${r} 0`}
               fill="none"
               stroke="var(--lidar-grid)"
               strokeWidth=".014"
               strokeDasharray=".04 .06"
             />
             <text x=".1" y={-r + 0.18} fill="var(--lidar-axis)" fontSize=".14">
-              {r} m
+              {Number(r.toFixed(1))} m
             </text>
           </g>
         ))}
@@ -73,6 +76,12 @@ export function LidarVisualization({
           </g>
         );
       })}
+      {laser && ready && <g data-testid="lidar-returns">
+        {laser.returns.map(([angle, range], i) => {
+          const p = point(angle, range);
+          return <circle key={i} cx={p.x} cy={p.y} r={max * .006} fill="var(--lidar-point)" />;
+        })}
+      </g>}
       {ready && frame?.payload && (
         <g data-testid="lidar-returns">
           {frame.payload.ranges.map((range, i) => {
@@ -108,7 +117,7 @@ export function LidarVisualization({
         fontSize=".16"
         textAnchor="middle"
       >
-        VIRTUAL LASER · ROBOT FRAME
+        {laser ? laser.frame : "VIRTUAL LASER · ROBOT FRAME"}
       </text>
       {!ready && (
         <text

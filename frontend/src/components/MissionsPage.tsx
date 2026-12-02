@@ -1,3 +1,7 @@
+import type { Goal } from "../types";
+import type { RosRobot } from "../hooks/useRosRobot";
+import { RosMissionStatus, RosPlaces, RosTaskButtons } from "./RosMissionControls";
+
 import { useEffect, useState } from "react";
 import {
   Bar,
@@ -557,7 +561,7 @@ export function MissionHistory({
     </section>
   );
 }
-export function MissionsPage({
+function SimulatedMissions({
   send,
   connected,
 }: {
@@ -713,4 +717,21 @@ export function MissionsPage({
       />
     </div>
   );
+}
+
+export function MissionsPage(props: Parameters<typeof SimulatedMissions>[0] & {
+  real?: RosRobot;
+  selection?: { goal: Goal | null; set: (goal: Goal) => void };
+}) {
+  const { real, selection } = props;
+  if (!real || !selection) return <SimulatedMissions {...props} />;
+  return <div className="missions-page">
+    <RosMissionStatus robot={real} />
+    <section className="panel"><div className="panel-heading"><h2>Mission controls</h2></div>
+      <div className="nav-body"><RosTaskButtons robot={real} /></div>
+    </section>
+    <div className="mission-columns">
+      <RosPlaces robot={real} selected={selection.goal} select={selection.set} />
+    </div>
+  </div>;
 }

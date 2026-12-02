@@ -131,11 +131,23 @@ async def ros_map():
 
 
 @app.get("/api/ros/history")
-async def ros_history():
+async def ros_history(format: Literal["csv", "json"] = "csv"):
     monitor = app.state.ros
     if monitor is None:
         raise HTTPException(404, 'ROS history unavailable')
     rows = monitor.samples()
+    if format == "json":
+        frontend_fields = {
+            'linear_velocity': 'odom_linear_mps', 'angular_velocity': 'odom_angular_rad_s',
+            'requested_linear': 'requested_linear_mps', 'requested_angular': 'requested_angular_rad_s',
+            'limited_linear': 'limited_linear_mps', 'limited_angular': 'limited_angular_rad_s',
+            'left_actual_rpm': 'left_rpm', 'right_actual_rpm': 'right_rpm',
+            'left_target_rpm': 'left_target_rpm', 'right_target_rpm': 'right_target_rpm',
+            'left_error_rpm': 'left_error_rpm', 'right_error_rpm': 'right_error_rpm',
+        }
+        return {'samples': [dict(timestamp=row['timestamp'], session_id='ros2',
+                                 **{key: row.get(field) for key, field in frontend_fields.items()})
+                            for row in rows]}
     columns = ['timestamp', 'source', 'odom_linear_mps', 'odom_angular_rad_s',
                'requested_linear_mps', 'requested_angular_rad_s', 'left_rpm', 'right_rpm']
     return Response(csv_export(rows, columns), media_type='text/csv',

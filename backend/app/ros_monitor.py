@@ -252,25 +252,39 @@ class RosMonitor:
                 state = 'STOPPED'
             transform = lookup('base_link', Time.from_msg(odom.header.stamp)) if odom else None
             scan_transform = lookup(scan.header.frame_id, Time.from_msg(scan.header.stamp)) if scan else None
-            points = []
-            if scan_transform is not None:
+            points, returns = [], []
+            if scan is not None and all(map(math.isfinite, (scan.angle_min, scan.angle_increment))):
                 stride = max(1, math.ceil(len(scan.ranges) / 360))
                 for index in range(0, len(scan.ranges), stride):
                     distance = scan.ranges[index]
                     if math.isfinite(distance) and scan.range_min <= distance <= scan.range_max:
                         angle = scan.angle_min + index * scan.angle_increment
-                        points.append(transform_point((distance * math.cos(angle), distance * math.sin(angle)),
-                                                      scan_transform.translation, scan_transform.rotation))
+                        returns.append((angle, distance))
+                        if scan_transform is not None:
+                            points.append(transform_point(
+                                (distance * math.cos(angle), distance * math.sin(angle)),
+                                scan_transform.translation, scan_transform.rotation))
+            laser = None
+            if (scan is not None and scan.range_max > 0
+                    and all(map(math.isfinite, (scan.range_max, scan.angle_min, scan.angle_max,
+                                               scan.angle_increment)))):
+                stamp = Time.from_msg(scan.header.stamp).nanoseconds / 1e9
+                laser = dict(frame=scan.header.frame_id,
+                             timestamp=datetime.fromtimestamp(stamp, timezone.utc).isoformat(),
+                             beam_count=len(scan.ranges), range_max=scan.range_max,
+                             angle_min=scan.angle_min, angle_max=scan.angle_max, returns=returns)
+            timestamp = datetime.now(timezone.utc).isoformat()
+            has_telemetry = odom is not None or drive.get('measured_rpm') is not None
             with self.lock:
                 self.sample_at = time.monotonic()
                 self.sample = dict(
-                    state=state, ready=ready, reason=(recent_fault or status).get(
+                    state=state, timestamp=timestamp if has_telemetry else None, ready=ready, reason=(recent_fault or status).get(
                         'reason', 'No verified drive readiness'),
                     pose=pose(transform.translation, transform.rotation) if transform else None,
                     odometry=pose(odom.pose.pose.position, odom.pose.pose.orientation) if odom else None,
                     velocity=velocity,
                     requested=[requested.linear.x, requested.angular.z] if requested else None,
-                    scan=points, lidar_available=scan_transform is not None,
+                    scan=points, laser=laser, lidar_available=scan_transform is not None,
                     global_plan=project_path('global_plan'), local_plan=project_path('local_plan'),
                     actions=actions, progress=progress, drive=drive,
                     web_control=status.get('web_control') is True,
@@ -278,15 +292,21 @@ class RosMonitor:
                     web_task_active=self.control.owner is not None,
                     map_revision=self.grid['revision'] if self.grid else None,
                 )
-                if odom is not None:
+                if has_telemetry:
                     left, right = drive.get('measured_rpm') or (None, None)
+                    limited_linear, limited_angular = drive.get('limited_body') or (None, None)
+                    target_left, target_right = drive.get('limited_rpm') or (None, None)
                     self.history.append(dict(
-                        timestamp=datetime.now(timezone.utc).isoformat(),
-                        source='ros2', odom_linear_mps=odom.twist.twist.linear.x,
-                        odom_angular_rad_s=odom.twist.twist.angular.z,
+                        timestamp=timestamp,
+                        source='ros2', odom_linear_mps=velocity[0] if velocity is not None else None,
+                        odom_angular_rad_s=velocity[1] if velocity is not None else None,
                         requested_linear_mps=requested.linear.x if requested else None,
                         requested_angular_rad_s=requested.angular.z if requested else None,
-                        left_rpm=left, right_rpm=right))
+                        left_rpm=left, right_rpm=right,
+                        left_target_rpm=target_left, right_target_rpm=target_right,
+                        left_error_rpm=target_left - left if None not in (target_left, left) else None,
+                        right_error_rpm=target_right - right if None not in (target_right, right) else None,
+                        limited_linear_mps=limited_linear, limited_angular_rad_s=limited_angular))
         node.create_timer(.2, update)
         try:
             while not self.stopping.is_set():

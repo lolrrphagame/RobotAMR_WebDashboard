@@ -1,4 +1,15 @@
-import type { Diagnostics } from "../types";
+import type { BodyVelocity } from "../types";
+import type { RosSample } from "../hooks/useRosRobot";
+
+export function rosMotion(sample: RosSample | null) {
+  const pair = (values?: [number, number]) =>
+    values && { linear: values[0], angular: values[1] };
+  return {
+    requested: pair(sample?.requested ?? sample?.drive?.requested_body),
+    limited: pair(sample?.drive?.limited_body),
+    measured: pair(sample?.velocity),
+  };
+}
 
 const stages = [
   ["requested", "Requested command"],
@@ -8,8 +19,10 @@ const stages = [
 
 export function BodyVelocityTable({
   motion,
+  real = false,
 }: {
-  motion?: Diagnostics["motion"];
+  motion?: Partial<Record<"requested" | "limited" | "measured", BodyVelocity>>;
+  real?: boolean;
 }) {
   return (
     <div className="diagnostic-table-wrap body-velocity-table">
@@ -24,9 +37,9 @@ export function BodyVelocityTable({
         <tbody>
           {stages.map(([stage, label]) => (
             <tr key={stage}>
-              <th scope="row">{label}</th>
-              <td>{motion?.[stage].linear.toFixed(4) ?? "—"}</td>
-              <td>{motion?.[stage].angular.toFixed(4) ?? "—"}</td>
+              <th scope="row">{real && stage === "measured" ? "Odometry measurement" : label}</th>
+              <td>{motion?.[stage]?.linear.toFixed(4) ?? "—"}</td>
+              <td>{motion?.[stage]?.angular.toFixed(4) ?? "—"}</td>
             </tr>
           ))}
         </tbody>

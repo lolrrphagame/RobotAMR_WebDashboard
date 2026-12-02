@@ -3002,18 +3002,19 @@ h1 {
   }
 }
 
-.real-dashboard {
-  width: min(100%, 1120px);
-  margin: 0 auto;
-  padding: 12px;
-  display: grid;
-  gap: 12px;
+.ros-waypoint .waypoint-info {
+  min-width: 0;
 }
-
-.real-dashboard .navigation-map {
-  max-height: min(58vh, 600px);
+.ros-waypoint .waypoint-info input,
+.motion-limit-fields select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-primary);
+  background: var(--surface-inset);
+  padding: 6px;
 }
-
-.real-dashboard .tool-group {
+.ros-waypoint .waypoint-buttons {
   flex-wrap: wrap;
 }

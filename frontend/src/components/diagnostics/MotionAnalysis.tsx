@@ -215,7 +215,7 @@ const channels = [
   },
 ];
 
-export function MotionAnalysis({ history }: { history: Sample[] }) {
+export function MotionAnalysis({ history, real = false }: { history: Sample[]; real?: boolean }) {
   const [seconds, setSeconds] = useState(30);
   const samples = useMemo(
     () => historyWindow(history, seconds),
@@ -252,7 +252,7 @@ export function MotionAnalysis({ history }: { history: Sample[] }) {
           <strong>Command limiting</strong> · Requested vs limited body velocity
         </span>
         <span>
-          <strong>Motion tracking</strong> · Limited vs simulated measured body
+          <strong>Motion tracking</strong> · Limited vs {real ? "odometry-measured" : "simulated measured"} body
           velocity
         </span>
         <span>

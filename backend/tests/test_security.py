@@ -166,6 +166,10 @@ def test_real_monitor_requires_https_and_never_serves_simulated_motion(monkeypat
         def map(self):
             return {'width': 3, 'height': 2, 'origin': {'x': -3, 'y': 1, 'yaw': 1.57}}
 
+        def samples(self):
+            return [{'timestamp': '2026-12-02T16:00:00Z', 'source': 'ros2',
+                     'left_rpm': 5.75, 'left_target_rpm': 6.5}]
+
         def close(self):
             pass
 
@@ -185,9 +189,14 @@ def test_real_monitor_requires_https_and_never_serves_simulated_motion(monkeypat
     with TestClient(app, base_url='https://robot.test') as client:
         assert client.get('/api/health').json()['simulation'] is False
         assert client.get('/api/ros/map').status_code == 401
+        assert client.get('/api/ros/history?format=json').status_code == 401
         assert client.post('/api/auth/login', headers=headers,
                            json={'username': 'viewer', 'password': 'observer-password'}).is_success
         assert client.get('/api/ros/map').json()['origin']['yaw'] == 1.57
+        sample, = client.get('/api/ros/history?format=json').json()['samples']
+        assert sample['left_actual_rpm'] == 5.75 and sample['left_target_rpm'] == 6.5
+        assert sample['right_actual_rpm'] is None and sample['session_id'] == 'ros2'
+        assert client.get('/api/ros/history').headers['content-type'].startswith('text/csv')
         assert client.post('/api/missions', headers=headers, json={}).status_code == 404
         for _ in range(2):  # reconnect never enters the simulator command socket
             with client.websocket_connect('wss://robot.test/ws/ros', headers=headers) as ws:

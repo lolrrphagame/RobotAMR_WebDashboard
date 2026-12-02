@@ -60,6 +60,7 @@ export function NavigationMap({
   disabled,
   lidar,
   live,
+  places,
 }: {
   grid: OccupancyGrid;
   data: Telemetry | null;
@@ -68,6 +69,7 @@ export function NavigationMap({
   disabled: boolean;
   lidar: LidarFrame | null;
   live?: LiveLayers;
+  places?: { home: Goal | null; route: Goal[] };
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{
@@ -89,6 +91,10 @@ export function NavigationMap({
     list.map(([x, y]) => `${x},${-y}`).join(" ");
   const heading = selected ?? data?.navigation.destination;
   const pose = live?.pose ?? data?.pose;
+  const home = places ? places.home : data?.home;
+  const waypoints = places
+    ? places.route.map((point, index) => [String(index + 1), point] as const)
+    : Object.entries(data?.navigation.waypoints ?? {});
   return (
     <section className="panel map-panel">
       <div className="panel-heading">
@@ -207,9 +213,14 @@ export function NavigationMap({
                 && -dx * s + dy * c >= 0 && -dx * s + dy * c < grid.height * grid.resolution
               : x >= 0 && x <= 8 && y >= 0 && y <= 6;
             if (!inside) return;
+            if (live) {
+              const col = Math.floor((dx * c + dy * s) / grid.resolution);
+              const row = Math.floor((-dx * s + dy * c) / grid.resolution);
+              if (grid.data[row * grid.width + col] !== 0) return;
+            }
             onSelect({
-              x: Math.round(x * 100) / 100,
-              y: Math.round(y * 100) / 100,
+              x: live ? x : Math.round(x * 100) / 100,
+              y: live ? y : Math.round(y * 100) / 100,
               yaw: selected?.yaw ?? 0,
               name: "Destination",
             });
@@ -337,9 +348,12 @@ export function NavigationMap({
               strokeWidth="0.025"
               strokeOpacity=".75"
             />
+          </>
+        )}
+        {home && (
             <g
               data-testid="home-marker"
-              transform={`translate(${data.home.x} ${-data.home.y}) rotate(${(-data.home.yaw * 180) / Math.PI})`}
+              transform={`translate(${home.x} ${-home.y}) rotate(${(-home.yaw * 180) / Math.PI})`}
             >
               <path
                 d="M 0 -.21 L .21 0 L 0 .21 L -.21 0 Z"
@@ -352,7 +366,7 @@ export function NavigationMap({
                 textAnchor="middle"
                 fontSize=".14"
                 fill="var(--map-home-text)"
-                transform={`rotate(${(data.home.yaw * 180) / Math.PI})`}
+                transform={`rotate(${(home.yaw * 180) / Math.PI})`}
               >
                 H
               </text>
@@ -365,9 +379,8 @@ export function NavigationMap({
                 strokeWidth=".025"
               />
             </g>
-          </>
         )}
-        {Object.entries(data?.navigation.waypoints ?? {}).map(
+        {waypoints.map(
           ([name, p]) =>
             p && (
               <g key={name} transform={`translate(${p.x} ${-p.y})`}>
@@ -483,17 +496,17 @@ export function NavigationMap({
       <div className="map-legend">
         <span>
           <i className="legend-robot" />
-          Virtual AMR
+          {live ? "Real AMR" : "Virtual AMR"}
         </span>
         <span>
           <i className="legend-path" />
-          Planned path
+          {live ? "Global plan" : "Planned path"}
         </span>
         <span>
           <i className="legend-trail" />
-          Trajectory
+          {live ? "Local plan" : "Trajectory"}
         </span>
-        <span>0.20 m / cell · {Math.round(zoom * 100)}%</span>
+        <span>{grid.resolution.toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 5 })} m / cell · {Math.round(zoom * 100)}%</span>
       </div>
       <p className="map-hint">
         {tool === "heading"

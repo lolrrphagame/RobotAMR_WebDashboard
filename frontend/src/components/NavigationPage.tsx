@@ -1,3 +1,6 @@
+import type { RosRobot } from "../hooks/useRosRobot";
+import { freeRosCell, RosMissionStatus, RosPlaces, RosTaskButtons } from "./RosMissionControls";
+import { rosMotion } from "./BodyVelocityTable";
 import type { LidarFrame } from "../sensors";
 import { useEffect, useState } from "react";
 import {
@@ -29,20 +32,30 @@ export function NavigationPage({
   send,
   stop,
   lidar,
+  real,
+  selection,
 }: {
   data: Telemetry | null;
   connected: boolean;
   send: (command: Command) => void;
   stop: () => void;
   lidar: LidarFrame | null;
+  real?: RosRobot;
+  selection?: { goal: Goal | null; set: (goal: Goal) => void };
 }) {
-  const [showLidar, setShowLidar] = useState(false);
-  const [grid, setGrid] = useState<OccupancyGrid | null>(null);
+  const [showLidar, setShowLidar] = useState(Boolean(real));
+  const [simulationGrid, setGrid] = useState<OccupancyGrid | null>(null);
   const [mapError, setMapError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [selected, setSelected] = useState<Goal | null>(null);
+  const [simSelected, setSimSelected] = useState<Goal | null>(null);
+  const selected = selection ? selection.goal : simSelected;
+  const setSelected = selection?.set ?? setSimSelected;
+  const grid = real ? real.grid : simulationGrid;
+  const gridError = real ? real.mapError : mapError;
+  const selectable = real ? real.web && !!grid && !real.sample?.web_task_active : connected;
   const [sequence, setSequence] = useState<WaypointName[]>([]);
   useEffect(() => {
+    if (real) return;
     const controller = new AbortController();
     setMapError("");
     fetch("/api/map", { signal: controller.signal })
@@ -61,7 +74,7 @@ export function NavigationPage({
         if (!controller.signal.aborted) setMapError(String(error));
       });
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, Boolean(real)]);
   const nav = data?.navigation;
   const operation = data?.operations.active;
   const missionStatus = operation?.status ?? nav?.status;
@@ -76,11 +89,13 @@ export function NavigationPage({
     diagnostics?.motion.autonomous_limit_active && "autonomous speed caps",
     diagnostics?.saturation.active && "wheel RPM saturation",
   ].filter(Boolean).join(" and ");
-  const goal = selected ?? { x: 2, y: 1, yaw: 0, name: "Destination" };
+  const goal = selected ?? { x: real?.sample?.pose?.x ?? (real ? 0 : 2),
+    y: real?.sample?.pose?.y ?? (real ? 0 : 1), yaw: 0, name: "Destination" };
+  const selectedFree = real && freeRosCell(grid, selected);
   const names: WaypointName[] = ["A", "B", "C"];
   return (
     <>
-      <MissionSummary data={data} />
+      {!real && <MissionSummary data={data} />}
       {data?.mode === "AUTONOMOUS" && (
         <div className="navigation-authority" role="status">
           <strong>{missionStatus === "paused" ? "Autonomous paused — Simulation controller" : "Autonomous active — Simulation controller"}</strong>
@@ -94,10 +109,11 @@ export function NavigationPage({
             checked={showLidar}
             onChange={(e) => setShowLidar(e.target.checked)}
           />
-          Show simulated LiDAR
+          {real ? "Show live LiDAR" : "Show simulated LiDAR"}
         </label>
         <span>
-          {showLidar
+          {real ? (showLidar && !real.sample?.lidar_available ? "LiDAR projection unavailable" : "")
+            : showLidar
             ? lidar
               ? "SIMULATED · acquisition pose · visualization only"
               : "No fresh simulated scan; overlay hidden."
@@ -108,20 +124,28 @@ export function NavigationPage({
         <div className="navigation-main">
           {grid ? (
             <NavigationMap
+              key={real?.grid?.revision ?? "simulation"}
               lidar={showLidar ? lidar : null}
+              live={real ? {
+                pose: real.sample?.pose ?? null,
+                scan: showLidar ? real.sample?.scan ?? [] : [],
+                global_plan: real.sample?.global_plan ?? [],
+                local_plan: real.sample?.local_plan ?? [],
+              } : undefined}
               grid={grid}
+              places={real?.places}
               data={data}
               selected={selected}
               onSelect={setSelected}
-              disabled={!connected}
+              disabled={!selectable}
             />
           ) : (
             <section className="panel map-loading" role="status">
-              {mapError || "Loading simulated occupancy grid…"}
-              {mapError && (
+              {gridError || (real ? "Map unavailable · waiting for ROS OccupancyGrid" : "Loading simulated occupancy grid…")}
+              {gridError && (
                 <button
                   className="secondary-button"
-                  onClick={() => setAttempt((n) => n + 1)}
+                  onClick={real?.retryMap ?? (() => setAttempt((n) => n + 1))}
                 >
                   Retry map
                 </button>
@@ -130,14 +154,16 @@ export function NavigationPage({
           )}
           <section className="panel navigation-motion" aria-labelledby="navigation-motion-title">
             <div className="panel-heading"><h2 id="navigation-motion-title">Navigation motion</h2></div>
+            {real ? <BodyVelocityTable real motion={rosMotion(real.sample)} /> : <>
             <div className="diagnostic-state-row">
               <span>Configured autonomous caps <strong>{limits ? `${limits.max_linear} m/s · ${limits.max_angular} rad/s` : "—"}</strong></span>
               <span>Effective wheel speed limit <strong>{data ? `${data.drive.max_rpm} RPM` : "—"}</strong></span>
               <span>Active limiting <strong>{diagnostics ? (activeLimits || "Inactive") : "—"}</strong></span>
             </div>
             <BodyVelocityTable motion={diagnostics?.motion} />
+            </>}
           </section>
-          <section className="panel nav-events">
+          {real ? <RosMissionStatus robot={real} /> : <section className="panel nav-events">
             <div className="panel-heading">
               <h2>Mission event stream</h2>
               <span className="tag">SIMULATION</span>
@@ -157,7 +183,7 @@ export function NavigationPage({
               ))}
               {!data && <p className="muted">Waiting for live events…</p>}
             </div>
-          </section>
+          </section>}
         </div>
         <div className="navigation-side">
           <section className="panel nav-controls">
@@ -166,7 +192,7 @@ export function NavigationPage({
                 <Flag size={18} />
                 Destination & mission
               </h2>
-              <span className="tag">SIM</span>
+              <span className="tag">{real ? "NAV2" : "SIM"}</span>
             </div>
             <div className="nav-body">
               <div className="goal-coordinates">
@@ -175,11 +201,11 @@ export function NavigationPage({
                   <input
                     id="goal-x"
                     type="number"
-                    min="0"
-                    max="8"
-                    step="0.1"
-                    value={goal.x}
-                    disabled={!connected}
+                    min={real ? undefined : 0}
+                    max={real ? undefined : 8}
+                    step={real ? .01 : .1}
+                    value={real && !selected ? "" : goal.x}
+                    disabled={!selectable}
                     onChange={(e) =>
                       setSelected({ ...goal, x: Number(e.target.value) })
                     }
@@ -190,11 +216,11 @@ export function NavigationPage({
                   <input
                     id="goal-y"
                     type="number"
-                    min="0"
-                    max="6"
-                    step="0.1"
-                    value={goal.y}
-                    disabled={!connected}
+                    min={real ? undefined : 0}
+                    max={real ? undefined : 6}
+                    step={real ? .01 : .1}
+                    value={real && !selected ? "" : goal.y}
+                    disabled={!selectable}
                     onChange={(e) =>
                       setSelected({ ...goal, y: Number(e.target.value) })
                     }
@@ -213,7 +239,7 @@ export function NavigationPage({
                 max="180"
                 step="5"
                 value={(goal.yaw * 180) / Math.PI}
-                disabled={!connected}
+                disabled={!selectable || (Boolean(real) && !selected)}
                 onChange={(e) =>
                   setSelected({
                     ...goal,
@@ -226,6 +252,16 @@ export function NavigationPage({
                 <span>+x = 0° · CCW positive</span>
                 <span>180°</span>
               </div>
+              {real ? <>
+                <div className="nav-action-grid">
+                  <button disabled={!real.idle || !selectedFree}
+                    onClick={() => real.send("pose", { pose: selected })}><Flag size={15} /> Set initial pose</button>
+                  <button className="primary-action" disabled={!real.canMove || !selectedFree}
+                    onClick={() => real.send("navigate", { pose: selected })}><Play size={15} /> Start navigation</button>
+                </div>
+                <RosTaskButtons robot={real} />
+                {!real.web && <p className="muted">RViz monitoring. Navigation commands require an Operator and exclusive Web Control.</p>}
+              </> : <>
               <div className="nav-action-grid">
                 <button
                   disabled={!canPlan || !grid}
@@ -332,8 +368,10 @@ export function NavigationPage({
               <p className="mission-reason" role="status">
                 {operation ? (operation.reason ?? operation.name) : (nav?.reason ?? "Connect to the simulation service to begin.")}
               </p>
+              </>}
             </div>
           </section>
+          {real ? <RosPlaces robot={real} selected={selected} select={setSelected} /> : <>
           <HomeConfiguration
             data={data}
             selected={goal}
@@ -481,6 +519,7 @@ export function NavigationPage({
               TF, LiDAR or hardware connection.
             </p>
           </div>
+          </>}
         </div>
       </div>
     </>

@@ -13,10 +13,12 @@ export function RpmChart({
   history,
   motor,
   windowLabel = "Last 15 seconds",
+  real = false,
 }: {
   history: Sample[];
   motor: "left" | "right";
   windowLabel?: string;
+  real?: boolean;
 }) {
   const color = motor === "left" ? "var(--chart-left)" : "var(--chart-right)";
   return (
@@ -33,11 +35,11 @@ export function RpmChart({
       <div className="chart-legend">
         <span>
           <i style={{ background: color }} />
-          Actual RPM
+          {real ? "Measured RPM" : "Actual RPM"}
         </span>
         <span>
           <i className="dashed" />
-          Target RPM
+          {real ? "Limited RPM" : "Target RPM"}
         </span>
         <span className="chart-window-label">{windowLabel}</span>
       </div>
@@ -61,8 +63,8 @@ export function RpmChart({
               axisLine={false}
             />
             <YAxis
-              domain={[-45, 45]}
-              ticks={[-40, -20, 0, 20, 40]}
+              domain={real ? [-16, 16] : [-45, 45]}
+              ticks={real ? [-15, -10, -5, 0, 5, 10, 15] : [-40, -20, 0, 20, 40]}
               stroke="var(--chart-axis)"
               tick={{ fontSize: 12, fill: "var(--chart-axis)" }}
               tickLine={false}
@@ -79,7 +81,7 @@ export function RpmChart({
               }}
             />
             <Line
-              name="Target RPM"
+              name={real ? "Limited RPM" : "Target RPM"}
               type="monotone"
               dataKey={`${motor}Target`}
               stroke="var(--chart-target)"
@@ -89,7 +91,7 @@ export function RpmChart({
               isAnimationActive={false}
             />
             <Line
-              name="Actual RPM"
+              name={real ? "Measured RPM" : "Actual RPM"}
               type="monotone"
               dataKey={`${motor}Actual`}
               stroke={color}

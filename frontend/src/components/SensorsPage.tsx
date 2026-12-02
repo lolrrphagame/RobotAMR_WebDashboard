@@ -1,3 +1,4 @@
+import type { RosRobot } from "../hooks/useRosRobot";
 import { Radio, ShieldCheck } from "lucide-react";
 import type { SensorBundle, SensorConnection } from "../sensors";
 import { scanAge, scanState } from "../sensors";
@@ -9,12 +10,49 @@ export function SensorsPage({
   connection,
   error,
   now,
+  real,
 }: {
   bundle: SensorBundle | null;
   connection: SensorConnection;
   error: string;
   now: number;
+  real?: RosRobot;
 }) {
+  if (real) {
+    const sample = real.sample;
+    const laser = sample?.laser;
+    return <div className="sensor-center">
+      <div className="sensor-center-intro"><span className="eyebrow">SENSOR CENTER / ROS 2</span><span className="tag">REAL ROBOT</span></div>
+      <div className="sensor-center-grid">
+        <section className="panel lidar-panel">
+          <div className="panel-heading"><h2><Radio size={18} /> 2D LiDAR Visualization</h2><span className="tag">/scan</span></div>
+          <div className="sensor-status-row"><span>Status <strong data-testid="lidar-status">{laser ? "READY" : "Unavailable"}</strong></span></div>
+          {laser && <>
+            <LidarVisualization laser={laser} frame={null} ready />
+            <dl className="sensor-details">
+              <div><dt>Latest scan</dt><dd>{formatTimestamp(laser.timestamp)}</dd></div>
+              <div><dt>Frame</dt><dd>{laser.frame}</dd></div>
+              <div><dt>Beams</dt><dd>{laser.beam_count}</dd></div>
+              <div><dt>Field of view</dt><dd>{(Math.abs(laser.angle_max - laser.angle_min) * 180 / Math.PI).toFixed(0)}°</dd></div>
+              <div><dt>Maximum range</dt><dd>{laser.range_max} m</dd></div>
+              <div><dt>Map projection</dt><dd>{sample?.lidar_available ? "Available" : "Unavailable"}</dd></div>
+            </dl>
+          </>}
+        </section>
+        <section className="panel">
+          <div className="panel-heading"><h2>Odometry &amp; sensors</h2><span className="tag">/odom</span></div>
+          <dl className="diagnostic-values">
+            <div><dt>Odometry pose</dt><dd>{sample?.odometry
+              ? `${sample.odometry.x.toFixed(3)} m, ${sample.odometry.y.toFixed(3)} m · ${sample.odometry.yaw.toFixed(3)} rad`
+              : "Unavailable"}</dd></div>
+            <div><dt>Linear velocity</dt><dd>{sample?.velocity ? `${sample.velocity[0].toFixed(3)} m/s` : "Unavailable"}</dd></div>
+            <div><dt>Angular velocity</dt><dd>{sample?.velocity ? `${sample.velocity[1].toFixed(3)} rad/s` : "Unavailable"}</dd></div>
+            {["Camera", "IMU", "Battery"].map(label => <div key={label}><dt>{label}</dt><dd>Unavailable</dd></div>)}
+          </dl>
+        </section>
+      </div>
+    </div>;
+  }
   const frame = bundle?.lidar ?? null;
   const state = scanState(frame, connection, now);
   const age = scanAge(frame, now);

@@ -1,3 +1,5 @@
+import type { RosRobot } from "../hooks/useRosRobot";
+
 import { useState, type FormEvent } from "react";
 import type {
   AutonomousSpeedLimits,
@@ -15,7 +17,7 @@ const wheelFields = [
   { key: "acceleration_rpm_s", label: "Wheel acceleration", unit: "RPM/s" },
 ] as const;
 
-export function MotionSettings({
+function SimulationMotionSettings({
   data,
   operator,
 }: {
@@ -340,6 +342,42 @@ export function MotionSettings({
             calculations describe the simulator only.
           </p>
         </section>
+      </div>
+    </section>
+  );
+}
+
+export function MotionSettings(props: Parameters<typeof SimulationMotionSettings>[0] & { real?: RosRobot }) {
+  const { real } = props;
+  if (!real) return <SimulationMotionSettings {...props} />;
+  return (
+    <section className="panel motion-settings" aria-labelledby="motion-settings-title">
+      <div className="panel-heading"><h2 id="motion-settings-title">Motion Control &amp; Speed Limits</h2></div>
+      <div className="motion-settings-body">
+        <div className="motion-authority">
+          <span>Current control authority</span>
+          <strong data-testid="settings-motion-authority">{real.sample?.drive?.authority_state ?? "Unavailable"}</strong>
+        </div>
+        <div className="motion-limit-form">
+          <fieldset disabled={!real.canMove}>
+            <legend>Autonomous speed caps</legend>
+            <div className="goal-coordinates motion-limit-fields">
+              <label>Nav2 linear speed
+                <select value={real.sample?.nav_speed ?? ""}
+                  onChange={e => {
+                    const value = Number(e.target.value);
+                    if (value === .045 || value === .05) real.send("speed", { value });
+                  }}>
+                  <option value="" disabled>Awaiting Nav2 cap</option>
+                  <option value={.045}>0.045 m/s</option>
+                  <option value={.05}>0.050 m/s</option>
+                </select>
+              </label>
+            </div>
+          </fieldset>
+        </div>
+        <p className="muted">Changes require exclusive Web Control, verified STOP and no active goal.</p>
+        {real.message && <p role="status">{real.message}</p>}
       </div>
     </section>
   );

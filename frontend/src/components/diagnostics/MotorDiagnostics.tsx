@@ -1,41 +1,52 @@
+import type { RosRobot } from "../../hooks/useRosRobot";
+import { RosDriveStatus } from "./RosDriveStatus";
+import { rosMotion } from "../BodyVelocityTable";
 import { BodyVelocityTable } from "../BodyVelocityTable";
 import { RpmChart } from "../RpmChart";
 import type { Sample, Telemetry } from "../../types";
 export function MotorDiagnostics({
   data,
   history,
+  real,
 }: {
   data: Telemetry | null;
   history: Sample[];
+  real?: RosRobot;
 }) {
   const diag = data?.diagnostics;
   return (
     <>
       <div className="diagnostics-notice">
-        SIMULATED MEASUREMENTS · Acceleration-limited wheel dynamics.
+        {real ? "ROS 2 · Measured encoder and motor feedback" : "SIMULATED MEASUREMENTS · Acceleration-limited wheel dynamics."}
       </div>
       <div className="motor-diagnostics-grid">
         {["Left", "Right"].map((name, i) => {
           const motor = data?.motors[i];
+          const drive = real?.sample?.drive;
           return (
             <section className="panel motor-diagnostic" key={name}>
               <div className="panel-heading">
                 <h2>
                   {name} motor / M{i + 1}
                 </h2>
-                <span className="tag">SIMULATED</span>
+                <span className="tag">{real ? "ROS 2" : "SIMULATED"}</span>
               </div>
               <div className="motor-rpm">
                 <div>
-                  <span>Actual RPM</span>
-                  <strong>{motor?.actual_rpm.toFixed(2) ?? "—"}</strong>
+                  <span>{real ? "Measured RPM" : "Actual RPM"}</span>
+                  <strong>{(real ? drive?.measured_rpm?.[i] : motor?.actual_rpm)?.toFixed(2) ?? "—"}</strong>
                 </div>
                 <div>
-                  <span>Target RPM</span>
-                  <strong>{motor?.target_rpm.toFixed(2) ?? "—"}</strong>
+                  <span>{real ? "Limited RPM" : "Target RPM"}</span>
+                  <strong>{(real ? drive?.limited_rpm?.[i] : motor?.target_rpm)?.toFixed(2) ?? "—"}</strong>
                 </div>
               </div>
               <dl className="diagnostic-values">
+                {real ? <>
+                  <div><dt>Requested RPM</dt><dd>{drive?.requested_rpm?.[i]?.toFixed(2) ?? "Unavailable"}</dd></div>
+                  <div><dt>Encoder ticks</dt><dd>{drive?.encoder_ticks?.[i]?.toLocaleString() ?? "Unavailable"}</dd></div>
+                  <div><dt>Applied PWM (%)</dt><dd>{drive?.pwm_duty_percent?.[i]?.toFixed(1) ?? "Unavailable"}</dd></div>
+                </> : <>
                 <div>
                   <dt>Tracking error (target − actual)</dt>
                   <dd data-testid={`rpm-error-${i}`}>
@@ -62,6 +73,7 @@ export function MotorDiagnostics({
                     {motor ? `${motor.travel_distance.toFixed(3)} m` : "—"}
                   </dd>
                 </div>
+                </>}
               </dl>
             </section>
           );
@@ -70,9 +82,10 @@ export function MotorDiagnostics({
       <section className="panel motion-diagnostics">
         <div className="panel-heading">
           <h2>Commanded versus measured motion</h2>
-          <span className="tag">SIMULATION</span>
+          <span className="tag">{real ? "ROS 2" : "SIMULATION"}</span>
         </div>
-        <BodyVelocityTable motion={diag?.motion} />
+        <BodyVelocityTable real={Boolean(real)} motion={real ? rosMotion(real.sample) : diag?.motion} />
+        {!real && <>
         <div className="diagnostic-state-row">
           <span>
             Control authority <strong>{data?.mode ?? "—"}</strong>
@@ -128,19 +141,23 @@ export function MotorDiagnostics({
           Manual watchdog: 600 ms · Autonomous lease: 1.5 s · Latest STOP:{" "}
           {diag?.safety.last_stop_reason ?? "No STOP issued this session"}
         </p>
+        </>}
       </section>
       <div className="motor-diagnostics-grid">
         <RpmChart
           history={history}
           motor="left"
-          windowLabel="Up to 60 seconds"
+          real={Boolean(real)}
+          windowLabel={real ? "Live ROS 2 history" : "Up to 60 seconds"}
         />
         <RpmChart
           history={history}
           motor="right"
-          windowLabel="Up to 60 seconds"
+          real={Boolean(real)}
+          windowLabel={real ? "Live ROS 2 history" : "Up to 60 seconds"}
         />
       </div>
+      {real ? <RosDriveStatus sample={real.sample} /> : <>
       <section className="panel">
         <div className="panel-heading">
           <h2>Future PI telemetry contract</h2>
@@ -190,6 +207,7 @@ export function MotorDiagnostics({
           ))}
         </dl>
       </section>
+      </>}
     </>
   );
 }

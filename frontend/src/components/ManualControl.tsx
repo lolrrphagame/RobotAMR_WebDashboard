@@ -15,11 +15,13 @@ export function ManualControl({
   send,
   stop,
   release: releaseInput,
+  real = false,
 }: {
   connected: boolean;
   authority?: MotionAuthority;
   wheelLimit?: number;
   readOnly?: boolean;
+  real?: boolean;
   send: (c: Command) => void;
   stop: () => void;
   release: () => void;
@@ -28,7 +30,7 @@ export function ManualControl({
   const [angular, setAngular] = useState(0.6);
   const [active, setActive] = useState("");
   const held = useRef(false);
-  const canDrive = connected && !readOnly && authority !== "AUTONOMOUS";
+  const canDrive = !real && connected && !readOnly && authority !== "AUTONOMOUS";
   const release = () => {
     held.current = false;
     setActive("");
@@ -49,7 +51,7 @@ export function ManualControl({
       releaseInput();
     };
     const key = (event: KeyboardEvent) => {
-      if (
+      if (!real &&
         event.code === "Space" &&
         !(event.target instanceof HTMLInputElement) &&
         !(event.target instanceof HTMLButtonElement)
@@ -70,7 +72,7 @@ export function ManualControl({
       window.removeEventListener("keydown", key);
       releaseInput();
     };
-  }, [stop, releaseInput]);
+  }, [stop, releaseInput, real]);
   const buttons = [
     { id: "forward", label: "Forward", Icon: ArrowUp, v: linear, w: 0 },
     { id: "left", label: "Rotate left", Icon: ArrowLeft, v: 0, w: angular },
@@ -81,14 +83,14 @@ export function ManualControl({
     <section className="panel control-panel">
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">SIMULATED TELEOPERATION</span>
+          <span className="eyebrow">{real ? "REAL ROBOT" : "SIMULATED TELEOPERATION"}</span>
           <h2>Manual control</h2>
         </div>
-        <span className="tag">HOLD TO DRIVE</span>
+        <span className="tag">{real ? "UNAVAILABLE" : "HOLD TO DRIVE"}</span>
       </div>
       <p className="muted">
-        Press and hold a direction. Release to stop. Speed sliders apply to
-        manual driving.
+        {real ? "Teleoperation is unavailable for the physical robot."
+          : "Press and hold a direction. Release to stop. Speed sliders apply to manual driving."}
       </p>
       <div className="dpad">
         {buttons.map(({ id, label, Icon, v, w }) => (
@@ -125,12 +127,12 @@ export function ManualControl({
         ))}
         <button
           className="stop"
-          disabled={!connected || readOnly}
+          disabled={real || !connected || readOnly}
           onClick={() => {
             release();
             stop();
           }}
-          aria-label="Stop simulated robot"
+          aria-label={real ? "Manual STOP unavailable" : "Stop simulated robot"}
         >
           <Square size={16} fill="currentColor" />
           STOP
@@ -139,7 +141,7 @@ export function ManualControl({
       <label className="slider-label" htmlFor="linear">
         Linear speed{" "}
         <strong>
-          {linear.toFixed(2)} <small>m/s</small>
+          {real ? "Unavailable" : <>{linear.toFixed(2)} <small>m/s</small></>}
         </strong>
       </label>
       <input
@@ -148,21 +150,22 @@ export function ManualControl({
         min="0.02"
         max="0.18"
         step="0.01"
-        value={linear}
+        value={real ? 0.02 : linear}
+        aria-valuetext={real ? "Unavailable" : undefined}
         disabled={!canDrive}
         onChange={(e) => {
           release();
           setLinear(Number(e.target.value));
         }}
       />
-      <div className="range-ticks">
+      {!real && <div className="range-ticks">
         <span>0.02 m/s</span>
         <span>0.18 m/s</span>
-      </div>
+      </div>}
       <label className="slider-label" htmlFor="angular">
         Angular speed{" "}
         <strong>
-          {angular.toFixed(1)} <small>rad/s</small>
+          {real ? "Unavailable" : <>{angular.toFixed(1)} <small>rad/s</small></>}
         </strong>
       </label>
       <input
@@ -171,13 +174,15 @@ export function ManualControl({
         min="0.2"
         max="1.2"
         step="0.1"
-        value={angular}
+        value={real ? 0.2 : angular}
+        aria-valuetext={real ? "Unavailable" : undefined}
         disabled={!canDrive}
         onChange={(e) => {
           release();
           setAngular(Number(e.target.value));
         }}
       />
+      {!real && <>
       <div className="range-ticks">
         <span>0.2 rad/s</span>
         <span>1.2 rad/s</span>
@@ -186,6 +191,7 @@ export function ManualControl({
         <span className="status-dot" />
         {wheelLimit === undefined ? "Wheel limit unavailable" : `${wheelLimit} RPM wheel limit`} · simulation only
       </div>
+      </>}
     </section>
   );
 }

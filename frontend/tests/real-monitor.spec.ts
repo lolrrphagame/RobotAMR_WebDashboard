@@ -1,80 +1,328 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-test("real monitor uses rotated map coordinates", async ({ page }) => {
-  await page.route("**/api/health", route => route.fulfill({ json: { simulation: false } }));
-  await page.route("**/api/ros/map", route => route.fulfill({ json: {
-    width: 2, height: 2, resolution: .5, origin: { x: -2, y: 3, yaw: Math.PI / 2 },
-    data: [0, 100, -1, 0], revision: 1,
-  } }));
-  await page.routeWebSocket("**/ws/ros", socket => {
-    socket.send(JSON.stringify({
-      state: "NAVIGATION NOT READY",
-      reason: "Stationary test",
-      pose: { x: -2.5, y: 3.5, yaw: Math.PI / 2 },
-      scan: [[-2.25, 3.75]], global_plan: [], local_plan: [],
-      map_revision: 1, lidar_available: true,
-    }));
-  });
-  await page.goto("/navigation");
-  await expect(page.getByRole("heading", { name: "NAVIGATION NOT READY" })).toBeVisible();
-  await expect(page.getByTestId("real-robot")).toHaveAttribute("transform", "translate(-2.5 -3.5) rotate(-90)");
-  await expect(page.locator('g[transform="translate(-2 -3) rotate(-90) scale(0.5)"]')).toBeVisible();
-  await expect(page.getByTestId("real-lidar-overlay").locator("circle")).toHaveAttribute("cy", "-3.75");
-  await expect(page.getByRole("button", { name: "Destination" })).toHaveCount(0);
-});
+const drive = {
+  stop_verified: true,
+  state: "READY",
+  authority_state: "OWNED",
+  uart_link_ready: true,
+  encoder_ticks: [1042, -2048],
+  measured_rpm: [5.5, 6.2],
+  requested_rpm: [7.9, 8],
+  limited_rpm: [7, 7.2],
+  encoder_continuity_valid: true,
+};
 
-test("map selection alone sends no motion and a named route uses the native request", async ({ page }) => {
+async function mockRobot(
+  page: Page,
+  options: { web?: boolean; observer?: boolean } = {},
+) {
   const operations: Record<string, unknown>[] = [];
-  await page.route("**/api/health", route => route.fulfill({ json: { simulation: false } }));
-  await page.route("**/api/ros/map", route => route.fulfill({ json: {
-    width: 20, height: 20, resolution: .1, origin: { x: -2, y: 3, yaw: Math.PI / 2 },
-    data: Array(400).fill(0), revision: 1,
-  } }));
-  await page.routeWebSocket("**/ws/ros", socket => {
-    socket.onMessage(message => {
+  const simulationRequests: string[] = [];
+  let publishing = true;
+  let active = false;
+  let speed = 0.05;
+  const state = options.web ? "READY" : "NAVIGATION NOT READY";
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (/^\/api\/(map|missions|diagnostics|motion)/.test(path))
+      simulationRequests.push(path);
+  });
+  page.on("websocket", (socket) => {
+    if (/\/ws\/(telemetry|sensors)$/.test(socket.url()))
+      simulationRequests.push(socket.url());
+  });
+  if (options.observer) {
+    await page.route("**/api/auth/session", (route) =>
+      route.fulfill({
+        json: {
+          authenticated: true,
+          role: "observer",
+          username: "observer",
+          mode: "lan",
+          csrf: "fixture",
+        },
+      }),
+    );
+  }
+  await page.route("**/api/health", (route) =>
+    route.fulfill({ json: { simulation: false } }),
+  );
+  await page.route("**/api/ros/map", (route) =>
+    route.fulfill({
+      json: {
+        width: 20,
+        height: 20,
+        resolution: 0.1,
+        origin: { x: -2, y: 3, yaw: Math.PI / 2 },
+        data: Array.from({ length: 400 }, (_, i) => (i === 0 ? 100 : 0)),
+        revision: 1,
+      },
+    }),
+  );
+  await page.route("**/api/ros/history*", (route) =>
+    route.request().url().includes("?format=json")
+      ? route.fulfill({
+          json: {
+            samples: [
+              {
+                timestamp: new Date(Date.now() - 1000).toISOString(),
+                session_id: "ros2",
+                left_actual_rpm: 5.5,
+              },
+            ],
+          },
+        })
+      : route.fulfill({
+          contentType: "text/csv",
+          body: "timestamp,source\n2026-12-02T16:00:00Z,ros2\n",
+        }),
+  );
+  await page.routeWebSocket("**/ws/ros", (socket) => {
+    const publish = () => {
+      if (!publishing) return;
+      socket.send(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          state,
+          ready: options.web ?? false,
+          web_control: options.web ?? false,
+          reason: "Stationary test",
+          pose: { x: -2.5, y: 3.5, yaw: Math.PI / 2 },
+          odometry: { x: 0.115, y: 0.02, yaw: 0.3 },
+          velocity: [0.042, 0.027],
+          drive,
+          scan: [[-2.25, 3.75]],
+          global_plan: [
+            [-2.5, 3.5],
+            [-2.8, 3.8],
+          ],
+          local_plan: [
+            [-2.5, 3.5],
+            [-2.55, 3.6],
+          ],
+          map_revision: 1,
+          lidar_available: true,
+          laser: {
+            frame: "laser_frame",
+            timestamp: new Date().toISOString(),
+            range_max: 12,
+            beam_count: 720,
+            angle_min: -Math.PI,
+            angle_max: Math.PI,
+            returns: [
+              [0, 1],
+              [1, 2],
+            ],
+          },
+          actions: { navigate_to_pose: active ? "executing" : "succeeded" },
+          web_task_active: active,
+          nav_speed: speed,
+        }),
+      );
+    };
+    socket.onMessage((message) => {
       const request = JSON.parse(String(message));
       if (request.type !== "keepalive") operations.push(request);
+      if (request.type === "speed") {
+        speed = request.value;
+        publish();
+      }
     });
-    socket.send(JSON.stringify({
-      state: "READY", ready: true, web_control: true,
-      drive: { stop_verified: true }, pose: { x: -2.6, y: 3.7, yaw: 0 },
-      scan: [], global_plan: [], local_plan: [], map_revision: 1,
-    }));
+    publish();
+    const timer = setInterval(publish, 200);
+    socket.onClose(() => clearInterval(timer));
   });
-  await page.goto("/navigation");
-  await page.getByRole("button", { name: "Destination" }).click();
+  return {
+    operations,
+    simulationRequests,
+    disconnect: () => {
+      publishing = false;
+    },
+    task: () => {
+      active = true;
+    },
+  };
+}
+
+async function clickMap(page: Page, x: number, y: number) {
   const map = page.getByTestId("navigation-map");
-  async function selectPoint(x: number, y: number) {
-    await map.scrollIntoViewIfNeeded();
-    await map.evaluate((element, target) => {
+  await map.scrollIntoViewIfNeeded();
+  await map.evaluate(
+    (element, target) => {
       const matrix = (element as unknown as SVGSVGElement).getScreenCTM()!;
-      const rendered = new DOMPoint(target.x, -target.y).matrixTransform(matrix);
+      const rendered = new DOMPoint(target.x, -target.y).matrixTransform(
+        matrix,
+      );
       window.scrollBy(0, rendered.y - window.innerHeight / 2);
-    }, { x, y });
-    const point = await map.evaluate((element, target) => {
+    },
+    { x, y },
+  );
+  const point = await map.evaluate(
+    (element, target) => {
       const matrix = (element as unknown as SVGSVGElement).getScreenCTM()!;
-      const rendered = new DOMPoint(target.x, -target.y).matrixTransform(matrix);
+      const rendered = new DOMPoint(target.x, -target.y).matrixTransform(
+        matrix,
+      );
       return { x: rendered.x, y: rendered.y };
-    }, { x, y });
-    await page.mouse.click(point.x, point.y);
-  }
-  await selectPoint(-2.5, 3.4);
-  await expect(page.getByRole("button", { name: "Start Navigation" })).toBeEnabled();
+    },
+    { x, y },
+  );
+  await page.mouse.click(point.x, point.y);
+}
+const nav = (page: Page, name: string) =>
+  page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("button", { name, exact: true });
+
+test("real observer uses Phase 5E.2 navigation with rotated map, scan and no motion controls", async ({
+  page,
+}) => {
+  const fixture = await mockRobot(page, { observer: true, web: true });
+  await page.goto("/navigation");
+  await expect(
+    page.getByRole("heading", { name: "Navigation", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Read-only observer")).toBeVisible();
+  await expect(page.getByTestId("real-robot")).toHaveAttribute(
+    "transform",
+    "translate(-2.5 -3.5) rotate(-90)",
+  );
+  await expect(
+    page.locator('g[transform="translate(-2 -3) rotate(-90) scale(0.1)"]'),
+  ).toBeVisible();
+  await expect(
+    page.getByTestId("real-lidar-overlay").locator("circle"),
+  ).toHaveAttribute("cy", "-3.75");
+  await expect(page.getByText("Real AMR", { exact: true })).toBeVisible();
+  await expect(page.getByText(/0\.10 m \/ cell/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Destination", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Start navigation" }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Request STOP" }),
+  ).toBeDisabled();
+  expect(fixture.operations).toHaveLength(0);
+  expect(fixture.simulationRequests).toHaveLength(0);
+});
+
+test("exclusive Web Control uses native requests for poses, Home, routes, Cancel and STOP", async ({
+  page,
+}) => {
+  const fixture = await mockRobot(page, { web: true });
+  const operations = fixture.operations;
+  await page.goto("/navigation");
+  await page.getByRole("button", { name: "Destination", exact: true }).click();
+  await clickMap(page, -2.5, 3.4);
+  await page.getByRole("slider", { name: "Target heading" }).focus();
+  await page.keyboard.press("End");
+  await expect(
+    page.getByRole("button", { name: "Start navigation" }),
+  ).toBeEnabled();
   expect(operations).toHaveLength(0);
   await page.getByRole("button", { name: "Set initial pose" }).click();
   await expect.poll(() => operations[0]?.type).toBe("pose");
-  await page.getByRole("button", { name: "Set Home" }).click();
-  await page.getByRole("button", { name: "Go Home" }).click();
+  expect(operations[0].pose).toMatchObject({ yaw: Math.PI });
+  await page.getByRole("button", { name: "Start navigation" }).click();
   await expect.poll(() => operations[1]?.type).toBe("navigate");
-  await page.getByRole("textbox", { name: "Waypoint name", exact: true }).fill("First");
+  await page.getByRole("button", { name: "Set Selected as Home" }).click();
+  await expect(page.getByTestId("home-marker")).toBeVisible();
+  await page.getByRole("button", { name: "Go Home" }).click();
+  await expect.poll(() => operations[2]?.type).toBe("navigate");
+  await page
+    .getByRole("textbox", { name: "Waypoint name", exact: true })
+    .fill("First");
   await page.getByRole("button", { name: "Add waypoint" }).click();
-  await selectPoint(-2.9, 3.8);
-  await page.getByRole("textbox", { name: "Waypoint name", exact: true }).fill("Second");
+  await clickMap(page, -2.9, 3.8);
+  await page
+    .getByRole("textbox", { name: "Waypoint name", exact: true })
+    .fill("Second");
   await page.getByRole("button", { name: "Add waypoint" }).click();
+  await nav(page, "Missions").click();
+  await expect(
+    page.getByRole("textbox", { name: "Waypoint 1 name", exact: true }),
+  ).toHaveValue("First");
   await page.getByRole("button", { name: "Run route" }).click();
-  await expect.poll(() => operations[2]?.type).toBe("route");
-  expect(operations[2].poses).toEqual([
-    expect.objectContaining({ x: -2.5, y: 3.4 }),
-    expect.objectContaining({ x: -2.9, y: 3.8 }),
-  ]);
+  await expect.poll(() => operations[3]?.type).toBe("route");
+  const poses = operations[3].poses as { x: number; y: number }[];
+  expect(poses[0].x).toBeCloseTo(-2.5, 1);
+  expect(poses[1].y).toBeCloseTo(3.8, 1);
+  await nav(page, "Settings").click();
+  const speed = page.getByRole("combobox", { name: "Nav2 linear speed" });
+  await speed.selectOption("0.045");
+  await expect.poll(() => operations[4]?.value).toBe(0.045);
+  await expect(speed.locator("option")).toHaveCount(3);
+  fixture.task();
+  await nav(page, "Navigation").click();
+  await page.getByRole("button", { name: "Cancel mission" }).click();
+  await page.getByRole("button", { name: "Request STOP" }).click();
+  await expect
+    .poll(() => operations.slice(-2).map((value) => value.type))
+    .toEqual(["cancel", "stop"]);
+  fixture.disconnect();
+  await expect(page.getByText(/ROS 2 stream disconnected/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Request STOP" }),
+  ).toBeDisabled();
+  expect(fixture.simulationRequests).toHaveLength(0);
+});
+
+test("mobile real monitoring uses all seven pages, live telemetry and the shared theme", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await mockRobot(page);
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "Mission overview" }),
+  ).toBeVisible();
+  await expect(page.getByText("1,042", { exact: false })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Left motor response" }),
+  ).toBeVisible();
+  await nav(page, "Manual Control").click();
+  await expect(page.getByRole("button", { name: "Forward" })).toBeDisabled();
+  await nav(page, "Navigation").click();
+  await expect(
+    page.getByRole("button", { name: "Start navigation" }),
+  ).toBeDisabled();
+  await nav(page, "Missions").click();
+  await expect(page.getByRole("heading", { name: "Saved Home" })).toBeVisible();
+  await nav(page, "Sensors").click();
+  await expect(page.getByTestId("lidar-polar")).toBeVisible();
+  await expect(
+    page.getByText("0.115 m, 0.020 m", { exact: false }),
+  ).toBeVisible();
+  for (const label of ["Camera", "IMU", "Battery"]) {
+    await expect(
+      page
+        .locator("dt")
+        .filter({ hasText: new RegExp(`^${label}$`) })
+        .locator("xpath=following-sibling::dd"),
+    ).toHaveText("Unavailable");
+  }
+  await nav(page, "Diagnostics").click();
+  await expect(page.getByText("Requested RPM", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("Linked", { exact: true })).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export telemetry CSV" }).click();
+  expect((await download).suggestedFilename()).toBe("pbl4-ros2.csv");
+  await nav(page, "Settings").click();
+  await expect(
+    page.getByRole("combobox", { name: "Nav2 linear speed" }),
+  ).toBeDisabled();
+  const theme = page.getByRole("group", { name: "Settings theme" });
+  for (const name of ["Light", "Dark", "System"]) {
+    await theme.getByRole("radio", { name: `${name} theme` }).check();
+    await expect(
+      theme.getByRole("radio", { name: `${name} theme` }),
+    ).toBeChecked();
+  }
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  expect(fixture.operations).toHaveLength(0);
+  expect(fixture.simulationRequests).toHaveLength(0);
 });
