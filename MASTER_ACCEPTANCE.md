@@ -40,6 +40,11 @@ và firmware đi cùng đường này. Việc nhận zero khi rảnh giúp duy t
 zero khi cần STOP vẫn có hiệu lực. Khe hở lệnh với cùng writer và vẫn có
 trạng thái Pi hợp lệ do watchdog xử lý. Mất giám sát trạng thái Pi, đổi
 writer, mất lease, STOP, E-stop và lỗi phần cứng thuộc luồng xác nhận.
+Chỉ có khoảng 230 ms kiểm độ mới trạng thái Pi. Mốc 460 ms dành
+cho trường hợp chính vòng supervisor trên Laptop bị đình trệ. Lease Web
+250 ms và xác nhận Action 3 s giữ chức năng ranh giới. Progress checker
+25 s của Nav2 xử lý thiếu tiến độ. Số tiến trình và node bringup giữ ở
+15 và 26 như phép đo phía dưới.
 
 Đường mặc định giữ nhiệm vụ xuyên suốt các lần chờ và thử lại của Nav2.
 Thời hạn lệnh không kết thúc Goal. Thời gian thực hiện Goal và thời gian
@@ -76,24 +81,36 @@ read-only nếu thiếu phản hồi và chỉ báo sẵn sàng khi cả sáu se
 | Mock PTY và Nav2 | Bản `2412ae4` | Lượt sửa |
 | --- | --- | --- |
 | Hoàn thành Goal / mất Goal | 1/1 · 0 | 1/1 · 0 |
-| Thời gian | 146,75 s | 147,37 s |
+| Thời gian | 146,75 s | 148,91 s |
+| Gián đoạn có trạng thái giữ nhiệm vụ | 10/11 | 8/13 |
 | Xác nhận Resume / hủy native / số native attempts | 1 / 1 / 3 | 0 / 0 / 2 |
 | STOPPING / command expired / feedback expired | 11 / 2 / 0 | 10 / 3 / 0 |
-| Đổi dấu vận tốc góc | 44 | 44 |
-| DDS command p50/p95/p99/max (ms) | 0,05 / 0,09 / 0,09 / 0,13 | 0,05 / 0,08 / 0,09 / 0,10 |
-| Command tới UART V p50/p95/p99/max (ms) | 34,63 / 64,49 / 203,58 / 223,53 | 39,78 / 64,86 / 190,50 / 223,20 |
+| Đổi dấu vận tốc góc | 44 | 34 |
+| DDS command p50/p95/p99/max (ms) | 0,05 / 0,09 / 0,09 / 0,13 | 0,06 / 0,09 / 0,10 / 0,14 |
+| Command tới UART V p50/p95/p99/max (ms) | 34,63 / 64,49 / 203,58 / 223,53 | 39,15 / 64,61 / 205,34 / 205,34 |
+| Joint interval p50/p95/p99/max (ms) | 55,37 / 65,10 / 65,36 / 95,88 | 55,21 / 65,34 / 65,61 / 95,72 |
+| Odom interval p50/p95/p99/max (ms) | 55,39 / 65,10 / 65,36 / 684,51 | 55,23 / 65,34 / 65,63 / 684,35 |
+| Scan interval p50/p95/p99/max (ms) | 150,00 / 150,06 / 150,14 / 10050,02 | 150,00 / 150,08 / 150,17 / 10050,03 |
 
 Lượt cuối có thêm mất status 0,6 s và mất thông tin discovery 0,4 s so
 với lượt đối chứng. Cùng native action qua 12/13 gián đoạn. Mất riêng
 `/odom` 393,4 ms và footprint 1,2 s vẫn có lệnh UART. Mất TF encoder
-0,55 s làm robot mock dừng và giữ native action. Nhịp UART Q p95 khoảng
-35,5 ms. Độ trễ Wi-Fi ngoài hiện trường cần đo tiếp khi chạy sàn.
+0,55 s làm robot mock dừng và giữ native action. Nhịp UART Q p95 là
+35,58 ms. Cột UART V cuối chỉ đo các lần ghi đã được ESP32 mock xác
+nhận. Code baseline lấy mẫu trước khi watchdog quyết định gửi hoặc
+bỏ lệnh, nên hai số max có cách lấy mẫu khác nhau. Độ trễ và độ mượt
+ngoài hiện trường cần đo tiếp khi chạy sàn.
 
 Mười lượt cold start mock đã đạt Active và STOP đứng yên. Tuyến A → B → C
 đã hoàn thành sau năm lần ngắt LiDAR ở B, giữ đúng waypoint và hủy được
 tuyến kế tiếp trong lúc giữ. Đã chạy 10 Goal liên tiếp, thay Goal Web khi
 đang chạy và tạm dừng, E-stop latch, mất giám sát local khi tiến trình
 gate bị treo, STOP của người vận hành và mock thiếu giám sát E-stop.
+Mock riêng xác nhận native vẫn phát lệnh khác zero khi gate chỉ chuyển
+zero tới Pi. Khi mất cả LiDAR và TF cùng lúc, nhiệm vụ được giữ cho tới
+khi tín hiệu phục hồi. Manual keyboard giữ 30 s, SLAM lưu map, chặn ghi
+đè và Nav2 nạp lại map. Tất cả 36 bài frontend, 9 bài production, 4 bài
+LAN TLS và 309 bài backend đã qua. Một bài backend được skip.
 
 Kiểm tra thực tế ở chế độ đứng yên ghi 71 scan, 176 joint state và
 175 odometry trong 11 s. RPLIDAR khởi động mode Sensitivity và graph hiện
@@ -102,6 +119,8 @@ Kiểm tra thực tế ở chế độ đứng yên ghi 71 scan, 176 joint state
 Launcher Laptop đã nạp bản đồ `my_home_01` 122 × 247 ô và Feasible RPP.
 HTTPS health trả 200 ở chế độ ROS thật. Pi xác minh STOP lần nữa trước
 khi thoát. Nghiệm thu AMCL và chạy theo Goal trên sàn cần người giám sát.
+Phiên bản Pi cuối được xác nhận lại qua checksum và một lượt đứng yên
+riêng, với 65 scan và 139 trạng thái xác nhận hai bánh bằng 0 RPM.
 
 Để đủ điều kiện tự chạy lại sau một lần cắt an toàn, kiểm tra model và sơ
 đồ E-stop đang dùng trước. Nếu có tiếp điểm phụ xác nhận trạng thái thì
