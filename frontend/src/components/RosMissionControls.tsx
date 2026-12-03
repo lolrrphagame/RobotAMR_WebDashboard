@@ -102,6 +102,18 @@ export function RosTaskButtons({ robot }: { robot: RosRobot }) {
     robot.connection === "connected" && robot.operator && (robot.web || task);
   return (
     <>
+      {task && robot.sample?.navigation_task?.phase === "paused" && (
+        <button
+          disabled={
+            !robot.web ||
+            robot.connection !== "connected" ||
+            !robot.sample.navigation_task.resume_ready
+          }
+          onClick={() => robot.send("resume")}
+        >
+          <Play size={15} /> Resume mission
+        </button>
+      )}
       <button
         disabled={!robot.operator || !task || robot.connection !== "connected"}
         onClick={() => robot.send("cancel")}

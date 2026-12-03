@@ -33,6 +33,10 @@ export type RosSample = LiveLayers & {
   ready?: boolean;
   web_control?: boolean;
   web_task_active?: boolean;
+  navigation_task?: {
+    phase?: string;
+    resume_ready?: boolean;
+  };
   web_result?: string;
   nav_speed?: number;
   odometry?: Pose;
@@ -56,7 +60,8 @@ export type RosSample = LiveLayers & {
 
 type Grid = OccupancyGrid & { revision: number };
 type Places = { home: Goal | null; route: Goal[] };
-type Operation = "pose" | "navigate" | "route" | "speed" | "cancel" | "stop";
+type Operation =
+  "pose" | "navigate" | "route" | "speed" | "resume" | "cancel" | "stop";
 type History = Parameters<typeof historyToSample>[0];
 
 function storedGoal(value: unknown): value is Goal {
@@ -128,12 +133,17 @@ export function useRosRobot(enabled: boolean) {
         Date.now() - lastFrameAt.current > 1000
       )
         return;
+      if (type === "cancel" && !state?.web_task_active) return;
+      if (type === "stop" && !(state?.web_control || state?.web_task_active))
+        return;
       if (
-        type === "cancel"
-          ? !state?.web_task_active
-          : type === "stop"
-            ? !(state?.web_control || state?.web_task_active)
-            : !idleForWeb(state) || (type !== "pose" && !state?.ready)
+        type === "resume" &&
+        !(state?.web_task_active && state.navigation_task?.resume_ready)
+      )
+        return;
+      if (
+        ["pose", "navigate", "route", "speed"].includes(type) &&
+        (!idleForWeb(state) || (type !== "pose" && !state?.ready))
       )
         return;
       socket.current.send(JSON.stringify({ type, csrf, ...payload }));

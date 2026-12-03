@@ -20,6 +20,7 @@ async function mockRobot(
   const simulationRequests: string[] = [];
   let publishing = true;
   let active = false;
+  let paused: boolean | null = null;
   let speed = 0.05;
   const state = options.web ? "READY" : "NAVIGATION NOT READY";
   page.on("request", (request) => {
@@ -83,8 +84,15 @@ async function mockRobot(
       socket.send(
         JSON.stringify({
           timestamp: new Date().toISOString(),
-          state,
-          ready: options.web ?? false,
+          state: paused === null ? state : "PAUSED",
+          ready: (options.web ?? false) && paused === null,
+          navigation_task:
+            paused === null
+              ? undefined
+              : {
+                  phase: "paused",
+                  resume_ready: paused,
+                },
           web_control: options.web ?? false,
           reason: "Stationary test",
           pose: { x: -2.5, y: 3.5, yaw: Math.PI / 2 },
@@ -138,8 +146,9 @@ async function mockRobot(
     disconnect: () => {
       publishing = false;
     },
-    task: () => {
+    pause: (canResume: boolean) => {
       active = true;
+      paused = canResume;
     },
   };
 }
@@ -208,7 +217,7 @@ test("real observer uses Phase 5E.2 navigation with rotated map, scan and no mot
   expect(fixture.simulationRequests).toHaveLength(0);
 });
 
-test("exclusive Web Control uses native requests for poses, Home, routes, Cancel and STOP", async ({
+test("exclusive Web Control uses native requests for poses, Home, routes, Resume, Cancel and STOP", async ({
   page,
 }) => {
   const fixture = await mockRobot(page, { web: true });
@@ -254,8 +263,13 @@ test("exclusive Web Control uses native requests for poses, Home, routes, Cancel
   await speed.selectOption("0.045");
   await expect.poll(() => operations[4]?.value).toBe(0.045);
   await expect(speed.locator("option")).toHaveCount(3);
-  fixture.task();
+  fixture.pause(false);
   await nav(page, "Navigation").click();
+  const resume = page.getByRole("button", { name: "Resume mission" });
+  await expect(resume).toBeDisabled();
+  fixture.pause(true);
+  await resume.click();
+  await expect.poll(() => operations[5]?.type).toBe("resume");
   await page.getByRole("button", { name: "Cancel mission" }).click();
   await page.getByRole("button", { name: "Request STOP" }).click();
   await expect

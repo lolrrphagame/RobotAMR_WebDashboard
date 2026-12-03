@@ -55,3 +55,20 @@ def test_a_stalled_owner_expires_before_process_death():
     finally:
         lease.close()
     assert not lease.path.exists()
+
+
+def test_resume_uses_the_owning_lease_without_extending_it():
+    lease = DriveLease()
+    try:
+        before = lease.expiry
+        lease.request_resume()
+        data = lease.path.read_bytes()
+        assert int.from_bytes(data[:8], 'big') == before
+        assert 0 < int.from_bytes(data[8:], 'big') < before
+        lease.refresh()
+        assert lease.path.read_bytes()[8:] == data[8:]
+        lease.expiry = 0
+        with pytest.raises(ValueError, match='expired'):
+            lease.request_resume()
+    finally:
+        lease.close()

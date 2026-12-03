@@ -231,10 +231,17 @@ class RosMonitor:
                             if kind == 'navigate_through_poses':
                                 progress[kind]['remaining'] = feedback.number_of_poses_remaining
             active = any(state in active_codes.values() for state in actions.values())
+            task = status.get('task') or {}
+            paused = task.get('phase') in ('paused', 'resume_requested')
+            if task.get('action') in actions and task.get('native_status'):
+                actions[task['action']] = task['native_status']
+                if task.get('total', 0) > 1:
+                    progress.setdefault(task['action'], {})['waypoint'] = task['waypoint']
             drive = dict(status.get('drive', {}))
             velocity = [odom.twist.twist.linear.x, odom.twist.twist.angular.z] if odom else None
             if status.get('web_control') and (
-                    self.control.owner is not None or self.drive_report_at < self.control.stop_after
+                    (self.control.owner is not None and not paused)
+                    or self.drive_report_at < self.control.stop_after
                     or velocity is None or any(abs(value) > .001 for value in velocity)):
                 drive['stop_verified'] = False
             ready = bool(status.get('ready'))
@@ -246,18 +253,31 @@ class RosMonitor:
                 state = 'ROS DISCONNECTED'
             elif recent_fault:
                 state = 'FAULT'
+            elif paused:
+                state = 'PAUSED'
             elif ready and active:
                 state = 'RUNNING' if drive.get('state') == 'RUNNING' else 'GOAL ACTIVE'
             elif odom is not None and drive.get('stop_verified') and not active and not ready:
                 state = 'STOPPED'
             transform = lookup('base_link', Time.from_msg(odom.header.stamp)) if odom else None
+            if scan is not None and not (
+                scan.header.frame_id == 'laser_frame'
+                and all(map(math.isfinite, (scan.range_min, scan.range_max, scan.angle_min,
+                                            scan.angle_max, scan.angle_increment)))
+                and 0. <= scan.range_min < scan.range_max and scan.range_max >= .1
+                and 0. < scan.angle_increment and scan.angle_min < scan.angle_max
+                and len(scan.ranges) > 1
+                and any(math.isfinite(r) and r > 0. and scan.range_min <= r <= scan.range_max
+                        for r in scan.ranges)
+            ):
+                scan = None
             scan_transform = lookup(scan.header.frame_id, Time.from_msg(scan.header.stamp)) if scan else None
             points, returns = [], []
-            if scan is not None and all(map(math.isfinite, (scan.angle_min, scan.angle_increment))):
+            if scan is not None:
                 stride = max(1, math.ceil(len(scan.ranges) / 360))
                 for index in range(0, len(scan.ranges), stride):
                     distance = scan.ranges[index]
-                    if math.isfinite(distance) and scan.range_min <= distance <= scan.range_max:
+                    if math.isfinite(distance) and distance > 0. and scan.range_min <= distance <= scan.range_max:
                         angle = scan.angle_min + index * scan.angle_increment
                         returns.append((angle, distance))
                         if scan_transform is not None:
@@ -265,9 +285,7 @@ class RosMonitor:
                                 (distance * math.cos(angle), distance * math.sin(angle)),
                                 scan_transform.translation, scan_transform.rotation))
             laser = None
-            if (scan is not None and scan.range_max > 0
-                    and all(map(math.isfinite, (scan.range_max, scan.angle_min, scan.angle_max,
-                                               scan.angle_increment)))):
+            if scan is not None:
                 stamp = Time.from_msg(scan.header.stamp).nanoseconds / 1e9
                 laser = dict(frame=scan.header.frame_id,
                              timestamp=datetime.fromtimestamp(stamp, timezone.utc).isoformat(),
@@ -286,7 +304,7 @@ class RosMonitor:
                     requested=[requested.linear.x, requested.angular.z] if requested else None,
                     scan=points, laser=laser, lidar_available=scan_transform is not None,
                     global_plan=project_path('global_plan'), local_plan=project_path('local_plan'),
-                    actions=actions, progress=progress, drive=drive,
+                    actions=actions, progress=progress, drive=drive, navigation_task=task,
                     web_control=status.get('web_control') is True,
                     web_result=self.control.last_result, nav_speed=self.control.speed,
                     web_task_active=self.control.owner is not None,

@@ -54,6 +54,12 @@ class DriveLease:
         self.expiry = now + 250_000_000
         os.pwrite(self.fd, self.expiry.to_bytes(8, 'big'), 0)
 
+    def request_resume(self):
+        now = time.monotonic_ns()
+        if self.expiry is None or now >= self.expiry:
+            raise ValueError('Web motion lease expired')
+        os.pwrite(self.fd, now.to_bytes(8, 'big'), 8)
+
     def close(self):
         os.close(self.fd)
         self.path.unlink(missing_ok=True)
@@ -162,6 +168,13 @@ class RosControl:
             return 'Cancel requested; wait for measured STOP'
         if state.get('web_control') is not True:
             raise ValueError('Web does not currently own Navigation. Start the Laptop with web_control:=true.')
+        if operation == 'resume':
+            if self.owner is not owner or self.lease is None:
+                raise ValueError('This connection does not own the paused task')
+            if not (state.get('navigation_task') or {}).get('resume_ready'):
+                raise ValueError('Resume requires fresh ROS feedback and verified STOP')
+            self.lease.request_resume()
+            return 'Resume requested'
         if (self.owner is not None or self.setting_speed is not None or self.active_goals()
                 or state.get('drive', {}).get('stop_verified') is not True):
             raise ValueError('Verified STOP with no active goal is required')
