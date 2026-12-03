@@ -9,7 +9,7 @@ import socket
 import stat
 from dataclasses import dataclass
 from dotenv import dotenv_values
-from .lan_network import RFC1918, detect_lan_ipv4
+from .lan_network import RFC1918, detect_lan_ipv4, interface_ipv4
 from .lan_tls import validate_certificate, ca_continuity
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,7 +17,8 @@ PRIVATE_NETWORKS = (*RFC1918, ipaddress.ip_network('127.0.0.0/8'))
 KEYS = {'APP_MODE', 'LAN_HOST', 'LAN_BIND_IP', 'HTTPS_PORT', 'BACKEND_PORT',
         'ALLOWED_HOSTS', 'ALLOWED_ORIGINS', 'OPERATOR_PASSWORD_HASH', 'TLS_MODE',
         'TLS_CERT_FILE', 'TLS_KEY_FILE', 'CADDY_BIN', 'LAN_STATE_DIR',
-        'MISSION_DB_PATH', 'ROBOT_CONFIG_PATH', 'ACCOUNT_STORE_PATH'}
+        'MISSION_DB_PATH', 'ROBOT_CONFIG_PATH', 'ACCOUNT_STORE_PATH', 'PI_HOSTNAME', 'PI_IP',
+        'PI_SSH_USER', 'ROS_DOMAIN_ID', 'DDS_LAPTOP_INTERFACE', 'DDS_PI_INTERFACE'}
 
 
 def outside_repository(path):
@@ -52,6 +53,28 @@ def port(value, name):
     raise ValueError(f'{name} must be an integer from 1024 to 65535')
 
 
+def read_config(filename):
+    values = dict(dotenv_values(private_file(filename), interpolate=False))
+    if set(values) - KEYS:
+        raise ValueError('Unknown private config keys: ' + ', '.join(sorted(set(values) - KEYS)))
+    if any(v is None or '\n' in v or '\r' in v or '\x00' in v for v in values.values()):
+        raise ValueError('Configuration values must be single-line strings')
+    return values
+
+
+def lan_bind(values):
+    bind = values.get('LAN_BIND_IP', '')
+    interface = values.get('DDS_LAPTOP_INTERFACE', 'auto')
+    if interface != 'auto' and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,14}', interface):
+        raise ValueError('DDS_LAPTOP_INTERFACE must be auto or a Linux interface name')
+    if bind == 'auto':
+        return detect_lan_ipv4() if interface == 'auto' else interface_ipv4(interface)
+    address = private_ipv4(bind)
+    if interface != 'auto' and address != interface_ipv4(interface):
+        raise ValueError(f'LAN_BIND_IP {address} does not match DDS_LAPTOP_INTERFACE={interface}')
+    return address
+
+
 @dataclass(frozen=True)
 class LanConfig:
     host: str
@@ -69,11 +92,7 @@ class LanConfig:
     @classmethod
     def load(cls, filename):
         filename = private_file(filename)
-        values = dict(dotenv_values(filename, interpolate=False))
-        if set(values) - KEYS:
-            raise ValueError('Unknown private config keys: ' + ', '.join(sorted(set(values) - KEYS)))
-        if any(v is None or '\n' in v or '\r' in v or '\x00' in v for v in values.values()):
-            raise ValueError('Configuration values must be single-line strings')
+        values = read_config(filename)
         if values.get('APP_MODE') != 'lan':
             raise ValueError('Private LAN configuration must explicitly set APP_MODE=lan')
         host = values.get('LAN_HOST', '').lower()
@@ -81,8 +100,7 @@ class LanConfig:
             raise ValueError('LAN_HOST must be one explicit IPv4 address or DNS hostname, without a scheme, port or wildcard')
         if any(not label or len(label) > 63 or label.startswith('-') or label.endswith('-') for label in host.split('.')):
             raise ValueError('Invalid LAN_HOST DNS label')
-        if values.get('LAN_BIND_IP') == 'auto':
-            # Automatic address changes must never change the browser/TLS identity.
+        if values.get('LAN_BIND_IP') == 'auto' and host != 'auto':
             try:
                 ipaddress.ip_address(host)
             except ValueError:
@@ -90,9 +108,9 @@ class LanConfig:
                     raise ValueError('LAN_BIND_IP=auto requires a stable private DNS hostname, such as amr.home.arpa')
             else:
                 raise ValueError('LAN_BIND_IP=auto requires a stable private DNS hostname, not an IP literal')
-            bind = detect_lan_ipv4()
-        else:
-            bind = private_ipv4(values.get('LAN_BIND_IP', ''))
+        bind = lan_bind(values)
+        if host == 'auto':
+            host = bind
         try:
             addresses = {entry[4][0] for entry in socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)}
         except socket.gaierror as exc:
@@ -103,8 +121,10 @@ class LanConfig:
         backend = port(values.get('BACKEND_PORT', '8001'), 'BACKEND_PORT')
         if https == backend:
             raise ValueError('HTTPS_PORT and BACKEND_PORT must differ')
-        if values.get('ALLOWED_HOSTS') != host or values.get('ALLOWED_ORIGINS') != f'https://{host}:{https}':
+        origin = f'https://{host}:{https}'
+        if values.get('ALLOWED_HOSTS', host) != host or values.get('ALLOWED_ORIGINS', origin) != origin:
             raise ValueError('ALLOWED_HOSTS must equal LAN_HOST; ALLOWED_ORIGINS must equal https://LAN_HOST:HTTPS_PORT')
+        values.update(ALLOWED_HOSTS=host, ALLOWED_ORIGINS=origin)
         from .accounts import AccountStore
         if not values.get('ACCOUNT_STORE_PATH'):
             raise ValueError('ACCOUNT_STORE_PATH is required. Create accounts or explicitly migrate the legacy hash using app.accounts; existing credentials are not deleted.')
@@ -139,7 +159,7 @@ class LanConfig:
 
     def backend_environment(self):
         # Do not inherit stale security or persistence settings from the shell.
-        env = {k: v for k, v in os.environ.items() if k not in KEYS and k != 'PYTHONPATH'}
+        env = {k: v for k, v in os.environ.items() if (k not in KEYS or k == 'ROS_DOMAIN_ID') and k != 'PYTHONPATH'}
         env.update({k: v for k, v in self.values.items() if k in
                     {'APP_MODE', 'ALLOWED_HOSTS', 'ALLOWED_ORIGINS', 'OPERATOR_PASSWORD_HASH',
                      'MISSION_DB_PATH', 'ROBOT_CONFIG_PATH', 'ACCOUNT_STORE_PATH'}})

@@ -92,6 +92,24 @@ def auto_config(tmp_path):
                        ALLOWED_ORIGINS='https://amr.home.arpa:18443', CADDY_BIN='/bin/true')
 
 
+def test_auto_dashboard_identity_follows_configured_dds_interface(tmp_path, monkeypatch):
+    path = config_file(tmp_path, LAN_BIND_IP='auto', LAN_HOST='auto', DDS_LAPTOP_INTERFACE='wlp4s0',
+                       ROS_DOMAIN_ID='42', PI_HOSTNAME='robot1.local', CADDY_BIN='/bin/true')
+    path.write_text(''.join(line for line in path.read_text().splitlines(keepends=True)
+                            if not line.startswith(('ALLOWED_HOSTS=', 'ALLOWED_ORIGINS='))))
+    for address in ('192.168.10.20', '10.20.30.40'):
+        def interface(name):
+            assert name == 'wlp4s0'
+            return address
+
+        monkeypatch.setattr('app.lan_config.interface_ipv4', interface)
+        config = LanConfig.load(path)
+        assert config.host == config.bind == address
+        assert config.backend_environment()['ALLOWED_HOSTS'] == address
+        assert config.backend_environment()['ALLOWED_ORIGINS'] == f'https://{address}:18443'
+        assert f'bind {address}' in config.caddyfile()
+
+
 def dns(monkeypatch, addresses):
     monkeypatch.setattr('app.lan_config.socket.getaddrinfo', lambda *args: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, 0)) for address in addresses])
 

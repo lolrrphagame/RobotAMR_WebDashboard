@@ -1,6 +1,9 @@
 import type { RosRobot } from "../hooks/useRosRobot";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { useSession } from "./AuthBoundary";
+import { useTheme } from "../theme/ThemeProvider";
+import { exportPlaces, importPlaces } from "../utils/placesBackup";
 import type {
   AutonomousSpeedLimits,
   Telemetry,
@@ -386,6 +389,61 @@ function RosMapSettings({ robot }: { robot: RosRobot }) {
   );
 }
 
+function BrowserBackup({ reload }: { reload: () => void }) {
+  const { session } = useSession();
+  const { preference, setPreference } = useTheme();
+  const [result, setResult] = useState("");
+  const { username } = session;
+  if (!username || session.role !== "operator") return null;
+  return (
+    <section className="motion-limit-form" aria-label="Browser backup">
+      <h3>Browser backup</h3>
+      <p>Export saved Home, waypoints and theme before changing Dashboard address or browser.</p>
+      <button
+        type="button"
+        onClick={() => {
+          try {
+            const contents = exportPlaces(username, preference);
+            const url = URL.createObjectURL(new Blob([contents], { type: "application/json" }));
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "pbl4-places-backup.json";
+            link.click();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            setResult("Browser backup exported.");
+          } catch (error) {
+            setResult(String(error));
+          }
+        }}
+      >
+        Export browser backup
+      </button>
+      <label>
+        Import browser backup
+        <input
+          type="file"
+          accept=".json,application/json"
+          onChange={async (event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (!file) return;
+            try {
+              if (file.size > 2 * 1024 * 1024) throw Error("Backup exceeds 2 MB.");
+              const { imported, retained, theme } = importPlaces(username, await file.text());
+              setPreference(theme);
+              reload();
+              setResult(`Imported ${imported} map entries. Kept ${retained} existing entries.`);
+            } catch (error) {
+              setResult(String(error));
+            }
+          }}
+        />
+      </label>
+      {result && <p role="status">{result}</p>}
+    </section>
+  );
+}
+
 export function MotionSettings(
   props: Parameters<typeof SimulationMotionSettings>[0] & { real?: RosRobot },
 ) {
@@ -461,6 +519,7 @@ export function MotionSettings(
           goal.
         </p>
         <RosMapSettings robot={real} />
+        <BrowserBackup reload={real.reloadPlaces} />
         {real.message && <p role="status">{real.message}</p>}
       </div>
     </section>

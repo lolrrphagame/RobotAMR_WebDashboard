@@ -106,3 +106,16 @@ def detect_lan_ipv4():
                                ip_json('-4', 'route', 'show', 'table', 'all'), ip_json('-4', 'rule', 'show'))
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError('Automatic LAN detection: unsupported network data. ' + GUIDANCE) from exc
+
+
+def interface_ipv4(name):
+    """An explicitly selected NIC works even on a LAN without a default route."""
+    rows = ip_json('-4', 'address', 'show', 'dev', name)
+    candidates = [address['local'] for row in rows if 'UP' in row.get('flags', [])
+                  for address in row.get('addr_info', []) if address.get('scope') == 'global'
+                  and any(ipaddress.IPv4Address(address['local']) in network for network in RFC1918)
+                  and not any(address.get(flag) for flag in ('deprecated', 'tentative', 'dadfailed'))
+                  and address.get('preferred_life_time') != 0 and address.get('valid_life_time') != 0]
+    if len(candidates) != 1:
+        raise ValueError(f'DDS_LAPTOP_INTERFACE={name} needs exactly one active private IPv4 address')
+    return candidates[0]

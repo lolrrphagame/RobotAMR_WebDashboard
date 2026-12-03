@@ -200,6 +200,38 @@ const nav = (page: Page, name: string) =>
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("button", { name, exact: true });
 
+test("moves browser places to a new origin without mixing maps or overwriting data", async ({ page }) => {
+  const firstMap = "a".repeat(64);
+  const secondMap = "b".repeat(64);
+  const key = `pbl4-ros-places:local-developer:${firstMap}`;
+  const fixture = await mockRobot(page, { web: true });
+  fixture.selectMap("first-map", firstMap);
+  await page.goto("/settings");
+  await page.evaluate((key) => {
+    localStorage.setItem(key, JSON.stringify({ home: null, route: [{ x: -2.5, y: 3.4, yaw: 0, name: "Only first map" }] }));
+    localStorage.setItem("pbl4-ros-places:other-user", JSON.stringify({ home: null, route: [] }));
+  }, key);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export browser backup" }).click();
+  const backup = await (await download).path();
+  expect(backup).not.toBeNull();
+
+  await page.goto("http://localhost:15173/settings");
+  expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBeNull();
+  await page.getByLabel("Import browser backup").setInputFiles(backup!);
+  await expect(page.getByText("Imported 1 map entries. Kept 0 existing entries.")).toBeVisible();
+  await nav(page, "Navigation").click();
+  await expect(page.getByRole("textbox", { name: "Waypoint 1 name" })).toHaveValue("Only first map");
+  fixture.selectMap("second-map", secondMap);
+  await expect(page.getByRole("textbox", { name: "Waypoint 1 name" })).toHaveCount(0);
+
+  await nav(page, "Settings").click();
+  await page.evaluate((key) => localStorage.setItem(key, '{"home":null,"route":[]}'), key);
+  await page.getByLabel("Import browser backup").setInputFiles(backup!);
+  await expect(page.getByText("Imported 0 map entries. Kept 1 existing entries.")).toBeVisible();
+  expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe('{"home":null,"route":[]}');
+});
+
 test("real observer uses Phase 5E.2 navigation with rotated map, scan and no motion controls", async ({
   page,
 }) => {

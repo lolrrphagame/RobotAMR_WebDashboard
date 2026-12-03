@@ -1,14 +1,29 @@
 # PBL4 AMR Mission Control — Phase 5E.2 · Advanced Motion Tuning and Live Motion Analysis
 
+## Chuyển router và chạy offline
+
+Pi, Laptop và Dashboard lấy thông tin mạng từ `~/.config/pbl4/lan.env`. Sau
+khi kết nối Tenda, chạy `./amr-network.sh check` để xem IPv4 đang dùng, URL
+HTTPS và độ lệch đồng hồ Pi–Laptop. Domain mặc định là `42`. Fast DDS dùng
+profile được sinh theo IPv4 hiện tại và Caddy cấp chứng chỉ cho địa chỉ mới
+bằng CA đã triển khai. Frontend production phục vụ cùng origin với API và
+WebSocket, với assets đi kèm bản build.
+
+Xem [Quick Start](QUICK_START.md) để chuyển router, chạy Mapping, lưu/nạp map
+và vào Navigation bằng ba Terminal. Xem [Master Acceptance](MASTER_ACCEPTANCE.md)
+để biết phạm vi đã kiểm thử. Dùng [mẫu `lan.env`](deployment/lan.env.example)
+để cập nhật các khóa mạng trong cấu hình hiện có.
+
 ## Real ROS 2 on the Laptop
 
-Build once with `npm --prefix frontend run build`. Start the Pi4 and Laptop Humble launches in the AMR quick start, then run `./start-dashboard-ros.sh` from this
-checkout. The launcher sources Humble and uses shared ROS domain 42
-unless `ROS_DOMAIN_ID` specifies another domain. Use the Python 3.10
+Build once with `npm --prefix frontend run build`. Start the Pi4 and Laptop
+with `./amr-network.sh`, then run `./start-dashboard-ros.sh` from this checkout.
+All three terminals use `ROS_DOMAIN_ID` from the LAN file, defaulting to 42.
+Use the Python 3.10
 backend virtual environment on the Humble host. Headless navigation
 remains usable with RViz on another display or with exclusive Web control.
 
-Open **https://192.168.1.9:8443** on the Laptop or phone. Trust the existing
+Open the HTTPS URL printed by the launcher on the Laptop or phone. Trust the existing
 Caddy CA and use the existing authenticated LAN account. **REAL ROBOT**
 and **SIMULATION** use the same Phase 5E.2 layout, navigation and themes.
 Both Observers and Operators can view live velocity, wheel RPM and
@@ -21,7 +36,9 @@ launch to select exclusive Web control. The Web backend and Navigation velocity 
 run as the same Linux user on the Laptop. Operators can set initial pose,
 send a native Goal, run a named route, use Home, request STOP or Cancel,
 and choose the stationary Nav2 cap of 0.045 or 0.050 m/s. Named positions
-are retained in that browser for the signed-in account and active map.
+are retained in that browser for the signed-in account and active map. Use
+**Settings → Browser backup** to transfer these records and the theme to a
+new address or browser with the same account.
 Use Navigation for AMCL initial pose, Goal and heading. Real paths stay
 visible through a feedback pause and clear on completion, cancellation
 or abort.
@@ -158,7 +175,9 @@ env -u PYTHONPATH backend/.venv/bin/python backend/tools/phase5c.py \
 
 Optional later supervised soak: use `--seconds 1800` (tool cap 3600 seconds / six Observers). Bounded component benchmarks use `--micro`. Browser navigation profiling supports `PBL4_BROWSER_CYCLES=12 npm --prefix frontend run test:production -- --grep 'all pages remain'` (1–12 cycles; three by default). Standard verification commands are in the final report.
 
-**Ubuntu Brave CA import is user-reported and preserved. Mobile HTTPS trust remains pending / unverified.** Actual Windows/Android/Brave end-to-end acceptance, real private-DNS/DHCP handover, longer soak/large archive checks and Pi ARM64 deployment/performance/service validation remain manual. No Pi or hardware was accessed, no real credentials/data/CA were reset, and nothing was pushed to GitHub. Future ROS 2/UART work is documented only; the simulator is still the only active backend. Earlier phase verification counts below are historical milestones.
+**Historical Phase 5C evidence.** Ubuntu Brave CA trust was user-reported. See
+the [current acceptance report](MASTER_ACCEPTANCE.md) for ROS 2, HTTPS and
+remaining device checks. Earlier phase verification counts are historical.
 
 ## Secure LAN accounts — Security Option B
 
@@ -183,16 +202,22 @@ npm --prefix frontend run build
 
 Open `https://<configured-LAN-host-or-IP>:8443` only after verifying/installing the configured CA trust. FastAPI stays on `127.0.0.1:8001`, one worker. The separate local launcher remains `./start-dashboard.sh`. No service, firewall or system package is installed automatically. Nothing connects to real hardware.
 
-For a laptop that changes Wi-Fi addresses, keep a stable private DNS name and opt in to startup detection in your existing **private** LAN env:
+For a laptop that changes Wi-Fi addresses on a standalone LAN, the private
+LAN file can use the current Wi-Fi address for HTTPS:
 
 ```dotenv
-LAN_HOST=amr.home.arpa
+LAN_HOST=auto
 LAN_BIND_IP=auto
-ALLOWED_HOSTS=amr.home.arpa
-ALLOWED_ORIGINS=https://amr.home.arpa:8443
+DDS_LAPTOP_INTERFACE=wlp4s0
 ```
 
-Keep your account, certificate and `LAN_STATE_DIR` settings unchanged. Run `./start-dashboard-lan.sh --check` before starting. Detection requires one active physical Ethernet/Wi-Fi IPv4 interface, one usable RFC1918 address, and one ordinary private-gateway default route. Ambiguous interfaces/addresses, VPN or policy routes, and public addresses are refused. The hostname's private DNS A record must already resolve **only** to the selected address; the launcher never edits DNS or relaxes Host/Origin rules. Caddy alone binds that address; FastAPI stays on loopback. On a network change, stop, update private DNS if needed, check, and restart; there is no automatic live rebinding or mission resume. Keep the same CA/state directory and hostname; no certificate authority is reset for a new IP. Supplied certificates are checked for hostname SAN and validity dates. For a permanent Pi 4, prefer a **router DHCP reservation plus private DNS**. See [network portability and limits](PHASE5B2_DEPLOYMENT.md#portable-private-lan-addresses) for details.
+Keep the existing account and `LAN_STATE_DIR` paths. Run
+`./start-dashboard-lan.sh --check` before starting. `LAN_HOST=auto` derives the
+allowed Host and Origin from the selected IPv4. When using a private DNS
+hostname instead, its A record must resolve exclusively to that IPv4. Caddy
+binds the selected address and FastAPI listens on loopback. Stop and restart
+after a network change. See the [current Quick Start](QUICK_START.md) for
+DHCP, certificate and browser data recovery steps.
 
 Network-portability verification: **236 backend tests passed**, including opt-in private-interface HTTPS/WSS staging; **16 development**, **3 local production**, and **4 trusted-HTTPS LAN Playwright tests passed**; the frontend build passed. No final failures or skipped tests in that backend run. Normal pytest without `PBL4_LAN_TEST_IP` reports 235 passed and one explicit private-interface skip. The 46 new network/TLS tests cover DHCP address changes, DNS mismatch, ambiguous interfaces, VPN/policy routes, public/invalid addresses, certificate validity and CA continuity. Network changes are isolated snapshots, not changes to the laptop or router. Tests use isolated accounts/certificates/JSON/SQLite, not developer records. Remaining dependency notices: the existing AnyIO deprecation and Vite's empty `react` chunk. Real Windows/mobile trust/access, router/firewall review, long-session load and Raspberry Pi testing remain manual.
 

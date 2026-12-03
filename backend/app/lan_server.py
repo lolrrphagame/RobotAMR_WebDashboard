@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -111,19 +112,26 @@ def serve(config):
                 raise ValueError('Timed out waiting for LAN backend health')
         proxy = subprocess.Popen([config.caddy, 'run', '--config', str(filename), '--adapter', 'caddyfile'],
                                  env=proxy_env, start_new_session=True)
-        # Print readiness only after the TLS socket is listening. Trust is verified by clients.
+        context = None
+        if config.values.get('TLS_MODE', 'internal') == 'internal':
+            root = config.state / 'data/caddy/pki/authorities/local/root.crt'
+            context = ssl.create_default_context(cafile=str(root))
+        # Wait for Caddy to serve the current SAN with the existing CA before announcing the URL.
         for _ in range(200):
             if stopping:
                 return
             if proxy.poll() is not None:
                 raise ValueError('Caddy exited during startup; inspect TLS/configuration errors above')
             try:
-                with socket.create_connection((config.bind, config.https_port), timeout=.2):
-                    break
+                with socket.create_connection((config.bind, config.https_port), timeout=.2) as connection:
+                    if context is not None:
+                        with context.wrap_socket(connection, server_hostname=config.host):
+                            pass
+                break
             except OSError:
                 time.sleep(.05)
         else:
-            raise ValueError('Timed out waiting for Caddy HTTPS listener')
+            raise ValueError(f'Timed out waiting for trusted HTTPS at {config.origin}. Check Caddy and the system clock.')
         print(f'PBL4 HTTPS LAN dashboard: {config.origin}', flush=True)
         print(f'Caddy private bind: {config.bind}:{config.https_port} ({config.values["LAN_BIND_IP"]} configuration)', flush=True)
         mode = 'REAL ROS2 MONITOR' if env.get('PBL4_ROBOT_MODE') == 'ros2' else 'SIMULATION ONLY'

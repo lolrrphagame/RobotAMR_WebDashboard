@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { csrf } from "../auth";
 import { useSession } from "../components/AuthBoundary";
 import type { LiveLayers } from "../components/NavigationMap";
-import type { Goal, OccupancyGrid, Pose, Sample } from "../types";
+import type { OccupancyGrid, Pose, Sample } from "../types";
 import { historyToSample, mergeHistory } from "../utils/telemetry";
+import { placesPrefix, storedGoal, type Places } from "../utils/placesBackup";
 
 type Pair = [number, number];
 export type RosDrive = {
@@ -72,7 +73,6 @@ type Grid = OccupancyGrid & {
   mapName?: string;
   mode?: RosSample["mode"];
 };
-type Places = { home: Goal | null; route: Goal[] };
 type Operation =
   | "pose"
   | "navigate"
@@ -84,15 +84,6 @@ type Operation =
   | "cancel"
   | "stop";
 type History = Parameters<typeof historyToSample>[0];
-
-function storedGoal(value: unknown): value is Goal {
-  if (!value || typeof value !== "object") return false;
-  const goal = value as Goal;
-  return (
-    [goal.x, goal.y, goal.yaw].every(Number.isFinite) &&
-    (goal.name === undefined || typeof goal.name === "string")
-  );
-}
 
 function idleForWeb(state: RosSample | null) {
   return (
@@ -108,16 +99,17 @@ function idleForWeb(state: RosSample | null) {
 export function useRosRobot(enabled: boolean) {
   const { session } = useSession();
   const operator = session.role === "operator";
-  const placesPrefix = `pbl4-ros-places:${session.username}`;
+  const prefix = placesPrefix(session.username);
   const socket = useRef<WebSocket | null>(null);
   const latest = useRef<RosSample | null>(null);
   const lastFrameAt = useRef(0);
   const [sample, setSample] = useState<RosSample | null>(null);
-  const placesKey = sample?.map_id ? `${placesPrefix}:${sample.map_id}` : null;
+  const placesKey = sample?.map_id ? `${prefix}:${sample.map_id}` : null;
   const [savedPlaces, setPlaces] = useState<{
     key: string;
     value: Places;
   } | null>(null);
+  const [placesRevision, setPlacesRevision] = useState(0);
   const places =
     savedPlaces && savedPlaces.key === placesKey
       ? savedPlaces.value
@@ -129,7 +121,7 @@ export function useRosRobot(enabled: boolean) {
     try {
       const legacy =
         sample?.legacy_home_map === true
-          ? localStorage.getItem(placesPrefix)
+          ? localStorage.getItem(prefix)
           : null;
       const stored = JSON.parse(
         localStorage.getItem(placesKey) ?? legacy ?? "null",
@@ -144,7 +136,7 @@ export function useRosRobot(enabled: boolean) {
       /* An unreadable entry starts with an empty route. */
     }
     setPlaces({ key: placesKey, value });
-  }, [placesKey, placesPrefix, sample?.legacy_home_map]);
+  }, [placesKey, prefix, sample?.legacy_home_map, placesRevision]);
 
   function save(value: Places) {
     if (!placesKey) return;
@@ -369,6 +361,7 @@ export function useRosRobot(enabled: boolean) {
     stop,
     places,
     save,
+    reloadPlaces: () => setPlacesRevision((value) => value + 1),
   };
 }
 
