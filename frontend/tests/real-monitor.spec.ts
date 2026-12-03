@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 
 const drive = {
   stop_verified: true,
@@ -21,6 +23,7 @@ async function mockRobot(
   let publishing = true;
   let active = false;
   let paused: boolean | null = null;
+  let automatic = false;
   let taskGoal: { x: number; y: number; yaw: number } | null = null;
   let speed = 0.05;
   let mapName = "amr_home_trial_01";
@@ -103,6 +106,7 @@ async function mockRobot(
               : {
                   phase: paused === null ? "running" : "paused",
                   resume_ready: paused,
+                  automatic,
                   poses: taskGoal ? [taskGoal] : undefined,
                   waypoint: 1,
                 },
@@ -117,6 +121,7 @@ async function mockRobot(
             [-2.5, 3.5],
             [-2.8, 3.8],
           ],
+          paths_stale: paused !== null,
           local_plan: [
             [-2.5, 3.5],
             [-2.55, 3.6],
@@ -171,9 +176,10 @@ async function mockRobot(
       taskGoal = goal;
       paused = null;
     },
-    pause: (canResume: boolean) => {
+    pause: (canResume: boolean, recoversAutomatically = false) => {
       active = true;
       paused = canResume;
+      automatic = recoversAutomatically;
     },
   };
 }
@@ -478,4 +484,43 @@ test("Home stays with the active map identifier", async ({ page }) => {
   await expect(page.getByTestId("home-marker")).toHaveCount(0);
   fixture.selectMap("amr_home_trial_01", "home-fixture");
   await expect(page.getByTestId("home-marker")).toBeVisible();
+});
+
+
+test("recovery keeps the previous path and styles operator confirmation in both themes", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const fixture = await mockRobot(page, { web: true });
+  fixture.acceptGoal({ x: -2.8, y: 3.8, yaw: Math.PI / 2 });
+  fixture.pause(false, true);
+  await page.goto("/navigation");
+  await expect(page.getByTestId("navigation-status")).toHaveText("Recovering – mission retained");
+  await expect(page.getByRole("button", { name: "Resume mission" })).toHaveCount(0);
+  await expect(page.getByTestId("active-goal")).toBeVisible();
+  await expect(page.getByTestId("live-plans")).toHaveClass("stale-navigation-path");
+  await expect(page.getByText("Previous path · inactive")).toBeVisible();
+
+  fixture.pause(true);
+  await expect(page.getByTestId("navigation-status")).toHaveText("Paused – operator confirmation required");
+  const resume = page.getByRole("button", { name: "Resume mission" });
+  const cancel = page.getByRole("button", { name: "Cancel mission" });
+  const stop = page.getByRole("button", { name: "Request STOP" });
+  await expect(resume).toBeEnabled();
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
+    const heights = await Promise.all([resume, cancel, stop].map(async (button) => (await button.boundingBox())?.height));
+    expect(heights).toEqual([44, 44, 44]);
+    const screenshots = process.env.PBL4_ACCEPTANCE_SCREENSHOTS;
+    if (screenshots) {
+      mkdirSync(screenshots, { recursive: true });
+      await resume.locator("xpath=ancestor::section[1]").screenshot({
+        path: join(screenshots, `resume-cancel-${scheme}.png`),
+        animations: "disabled",
+      });
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(resume).toBeVisible();
+  await expect(cancel).toBeVisible();
+  await expect(stop).toBeVisible();
 });

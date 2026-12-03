@@ -190,8 +190,8 @@ class RosMonitor:
 
         def project_path(key, task):
             msg = current.get(key, (None, 0.))[0]
-            if (msg is None or not msg.poses or task.get('phase') != 'running'
-                    or Time.from_msg(msg.header.stamp).nanoseconds < task.get('dispatch_ns', 0)):
+            if (msg is None or not msg.poses or not task.get('started_ns')
+                    or Time.from_msg(msg.header.stamp).nanoseconds < task['started_ns']):
                 projected.pop(key, None)
                 return []
             previous = projected.get(key)
@@ -335,6 +335,11 @@ class RosMonitor:
                 position_error = math.hypot(goal['x'] - map_pose['x'], goal['y'] - map_pose['y'])
                 heading_error = math.remainder(goal['yaw'] - map_pose['yaw'], math.tau)
             result = status.get('result') or {}
+            global_plan = project_path('global_plan', task)
+            local_plan = project_path('local_plan', task)
+            paths_stale = (status.get('path_executing') is False or task.get('phase') != 'running' or any(
+                points and Time.from_msg(current[key][0].header.stamp).nanoseconds < task.get('dispatch_ns', 0)
+                for key, points in (('global_plan', global_plan), ('local_plan', local_plan))))
             has_telemetry = odom is not None or drive.get('measured_rpm') is not None or bool(task)
             with self.lock:
                 self.sample_at = time.monotonic()
@@ -346,7 +351,7 @@ class RosMonitor:
                     velocity=velocity,
                     requested=[requested.linear.x, requested.angular.z] if requested else None,
                     scan=points, laser=laser, lidar_available=scan_transform is not None,
-                    global_plan=project_path('global_plan', task), local_plan=project_path('local_plan', task),
+                    global_plan=global_plan, local_plan=local_plan, paths_stale=paths_stale,
                     actions=actions, progress=progress, drive=drive, navigation_task=task,
                     web_control=status.get('web_control') is True,
                     mode=status.get('mode'), map_name=status.get('map_name'), map_id=status.get('map_id'),
@@ -390,6 +395,8 @@ class RosMonitor:
                         command_revoke_ns=drive.get('last_revoke_ns'),
                         feedback_stop_ns=drive.get('feedback_stop_ns'),
                         uart_query_ms=drive.get('uart_query_ms'), joint_gap_ms=drive.get('joint_gap_ms'),
+                        uart_velocity_ms=drive.get('uart_velocity_ms'), command_dds_ms=drive.get('command_dds_ms'),
+                        command_to_uart_ms=drive.get('command_to_uart_ms'),
                         task_result=result.get('status'), task_result_reason=result.get('reason'),
                         task_finished_ns=result.get('finished_ns')))
         node.create_timer(.2, update)

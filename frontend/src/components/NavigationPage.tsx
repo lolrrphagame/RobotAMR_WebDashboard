@@ -139,6 +139,7 @@ export function NavigationPage({
                 scan: showLidar ? real.sample?.scan ?? [] : [],
                 global_plan: real.sample?.global_plan ?? [],
                 local_plan: real.sample?.local_plan ?? [],
+                paths_stale: real.sample?.paths_stale,
               } : undefined}
               grid={grid}
               places={real?.places}
@@ -264,7 +265,7 @@ export function NavigationPage({
                 <span>180°</span>
               </div>
               {real ? <>
-                <div className="nav-action-grid">
+                <div className="nav-action-grid real-nav-actions">
                   <button disabled={!real.idle || !selectedFree}
                     onClick={() => real.send("pose", { pose: selected })}><Flag size={15} /> Set initial pose</button>
                   <button className="primary-action" disabled={!real.canMove || !selectedFree}

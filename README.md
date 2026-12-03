@@ -40,8 +40,8 @@ are retained in that browser for the signed-in account and active map. Use
 **Settings → Browser backup** to transfer these records and the theme to a
 new address or browser with the same account.
 Use Navigation for AMCL Initial Pose, Goal and heading. The active Goal and
-waypoint position stay visible while paused. The path clears during a hold
-and reappears when a new native attempt publishes its plan. **Replace goal**,
+waypoint position stay visible while paused. The previous path appears dashed
+during a hold and while Nav2 is preparing its replacement. **Replace goal**,
 **Run route** and **Go Home** can replace a mission owned by the current
 operator after the bridge verifies STOP. **Request STOP** retains the task
 for an explicit **Resume mission**. **Cancel mission** ends it.
@@ -63,10 +63,10 @@ other mode. Loss of a WebSocket, backend process or control lease stops
 drive admission. An authorized operator can take up the paused task once the
 gate reports verified STOP and fresh feedback. Automatic recovery requires a
 monitored E-stop input on the Pi and a validated Nav2 path. During current
-hardware operation, wait for **Paused · Resume required** after a hold and
+hardware operation, wait for **Paused – operator confirmation required** after a hold and
 confirm **Resume mission** once the stop cause has been resolved. The CSV
 export records active Goal, map/odometry pose, native action and pause reason
-alongside wheel and body velocity. See [Navigation acceptance and rollback](MASTER_ACCEPTANCE.md#navigation-ngày-04122026)
+alongside wheel and body velocity. See [Navigation acceptance and rollback](MASTER_ACCEPTANCE.md#navigation-liên-tục)
 for the three deployment revisions and stationary checks.
 
 

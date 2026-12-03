@@ -157,8 +157,13 @@ truyền đường dẫn YAML của map đó vào Terminal 2. Đặt **Initial P
 vị trí và hướng robot, kiểm tra scan khớp map, rồi chờ **READY**. Chọn
 **Destination**, **Heading** và chạy một Goal ngắn có người giám sát.
 
-- **Paused · Resume required** giữ Goal và các waypoint. Sau khi xử lý lý do
-  dừng và thấy STOP đã xác minh, nhấn **Resume mission** để tiếp tục.
+- **Recovering – mission retained** giữ Goal và tiến độ trong lúc Nav2 chờ
+  feedback hoặc lập đường lại. Đường trước đó được vẽ nét đứt.
+- **Paused – operator confirmation required** giữ nhiệm vụ khi cần xác nhận.
+  Sau khi xử lý nguyên nhân và thấy STOP đã xác minh, nhấn **Resume mission**.
+  Phục hồi tự động sau một lần phải cắt chuyển động cần Pi có tiếp điểm
+  E-stop được giám sát và `auto_resume` được cấu hình.
+- **Waiting for safe path** cho biết Nav2 chưa tìm được đường tiếp tục.
 - **Request STOP** giữ nhiệm vụ ở trạng thái tạm dừng. **Cancel mission** kết
   thúc nhiệm vụ. **Replace goal**, **Run route** hoặc **Go Home** gửi đích mới
   từ phiên Operator đang giữ quyền. Dashboard kiểm tra đích và chờ STOP trước
@@ -169,7 +174,7 @@ vị trí và hướng robot, kiểm tra scan khớp map, rồi chờ **READY**.
   cần giữ dữ liệu của phiên.
 
 Khi kiểm tra phần mềm với robot đứng yên, thêm `stationary_only:=true` vào cả
-Terminal 1 và Terminal 2. Các lệnh vận hành và cách [rollback Navigation](MASTER_ACCEPTANCE.md#rollback-navigation)
+Terminal 1 và Terminal 2. Các lệnh vận hành và cách [rollback Navigation](MASTER_ACCEPTANCE.md#vận-hành-giao-diện-và-rollback)
 dùng các checkout và overlay hiện có.
 
 ## RViz/Keyboard dự phòng và kiểm tra DDS
@@ -190,13 +195,13 @@ Nếu nghi ngờ discovery, dùng các lệnh đọc dưới đây từ Laptop. 
 ./amr-network.sh ros -- ros2 topic echo /odom --once
 ./amr-network.sh ros -- ros2 topic echo /tf --once
 ./amr-network.sh ros -- ros2 topic echo /map --once --qos-durability transient_local --field info
-./amr-network.sh ros -- ros2 topic info /amr/cmd_vel --verbose --no-daemon
+./amr-network.sh ros -- ros2 topic info /amr/navigation_cmd_vel --verbose --no-daemon
 ./amr-network.sh ros -- ros2 daemon stop
 ./amr-network.sh ros -- ros2 action list -t
 ```
 
 Chờ `/scan` từ Pi, `/odom`, `/tf`, `/map` và `/amr_bridge/status`. Kiểm tra hai
-đầu `/amr/cmd_vel`. Trong Navigation kiểm tra `/navigate_to_pose`,
+đầu `/amr/navigation_cmd_vel`. Trong Navigation kiểm tra `/navigate_to_pose`,
 `/navigate_through_poses` và `/follow_waypoints`. Nếu SSH chạy nhưng DDS thiếu,
 đối chiếu domain, interface và các địa chỉ do launcher in. Tenda cần cho
 phép thiết bị trong cùng LAN trao đổi với nhau, gồm multicast DDS.

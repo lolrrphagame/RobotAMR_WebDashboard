@@ -19,6 +19,7 @@ export type LiveLayers = {
   scan: Point[];
   global_plan: Point[];
   local_plan: Point[];
+  paths_stale?: boolean;
 };
 
 function occupancyRuns(grid: OccupancyGrid) {
@@ -319,8 +320,10 @@ export function NavigationMap({
         ))}
         </>}
         {live && <>
-          <polyline points={points(live.global_plan)} fill="none" stroke="var(--map-path)" strokeWidth=".04" />
-          <polyline points={points(live.local_plan)} fill="none" stroke="var(--map-goal)" strokeWidth=".03" />
+          <g data-testid="live-plans" className={live.paths_stale ? "stale-navigation-path" : undefined}>
+            <polyline points={points(live.global_plan)} fill="none" stroke="var(--map-path)" strokeWidth=".04" />
+            <polyline points={points(live.local_plan)} fill="none" stroke="var(--map-goal)" strokeWidth=".03" />
+          </g>
           <g data-testid="real-lidar-overlay" pointerEvents="none">
             {live.scan.map(([x, y], i) => <circle key={i} cx={x} cy={-y} r=".025" fill="var(--lidar-point)" />)}
           </g>
@@ -496,6 +499,9 @@ export function NavigationMap({
         )}
       </svg>
       <div className="map-legend">
+        {live?.paths_stale && (live.global_plan.length > 0 || live.local_plan.length > 0) && (
+          <span>Previous path · inactive</span>
+        )}
         <span>
           <i className="legend-robot" />
           {live ? "Real AMR" : "Virtual AMR"}

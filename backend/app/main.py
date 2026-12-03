@@ -176,7 +176,8 @@ async def ros_history(format: Literal["csv", "json"] = "csv"):
                'odom_x', 'odom_y', 'odom_yaw_rad', 'goal_position_error_m', 'goal_heading_error_rad',
                'task_started_ns', 'native_started_ns', 'task_phase', 'task_reason', 'waypoint',
                'native_status', 'stop_reason', 'command_revoke_reason', 'command_revoke_ns', 'feedback_stop_ns',
-               'uart_query_ms', 'joint_gap_ms', 'task_result', 'task_result_reason', 'task_finished_ns']
+               'uart_query_ms', 'joint_gap_ms', 'uart_velocity_ms', 'command_dds_ms', 'command_to_uart_ms',
+               'task_result', 'task_result_reason', 'task_finished_ns']
     return Response(csv_export(rows, columns), media_type='text/csv',
                     headers={'Content-Disposition': 'attachment; filename="pbl4-ros2.csv"'})
 

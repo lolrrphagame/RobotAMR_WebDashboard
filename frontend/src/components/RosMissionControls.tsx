@@ -19,9 +19,10 @@ export function freeRosCell(grid: OccupancyGrid | null, target?: Goal | null) {
 export function RosMissionStatus({ robot }: { robot: RosRobot }) {
   const state = robot.sample;
   const task = state?.navigation_task;
-  const status = state?.state === "PAUSED"
-    ? task?.reason?.startsWith("Path unavailable") ? "Path unavailable"
-      : task?.automatic ? "Paused · waiting for recovery" : "Paused · Resume required"
+  const waitingForPath = state?.state !== "FAULT" && state?.reason?.startsWith("Waiting for safe path");
+  const status = waitingForPath ? "Waiting for safe path"
+    : state?.state === "PAUSED"
+      ? task?.automatic ? "Recovering – mission retained" : "Paused – operator confirmation required"
     : state?.state === "READY" && state.navigation_result
       ? state.navigation_result.status === "succeeded" ? "Goal reached" : "Canceled"
       : state?.state === "READY" ? "Navigation ready"
@@ -104,9 +105,10 @@ export function RosTaskButtons({ robot }: { robot: RosRobot }) {
   const canStop =
     robot.connection === "connected" && robot.operator && (robot.web || task);
   return (
-    <>
+    <div className="nav-action-grid real-nav-actions">
       {task && robot.sample?.navigation_task?.phase === "paused" && !robot.sample.navigation_task.automatic && (
         <button
+          className="resume-action"
           disabled={
             !robot.web ||
             robot.connection !== "connected" ||
@@ -114,14 +116,15 @@ export function RosTaskButtons({ robot }: { robot: RosRobot }) {
           }
           onClick={() => robot.send("resume")}
         >
-          <Play size={15} /> Resume mission
+          <Play size={16} /> Resume mission
         </button>
       )}
       <button
+        className="cancel-action"
         disabled={!robot.operator || !task || robot.connection !== "connected"}
         onClick={() => robot.send("cancel")}
       >
-        <Square size={15} /> Cancel mission
+        <Square size={16} /> Cancel mission
       </button>
       <button
         className="navigation-stop"
@@ -130,7 +133,7 @@ export function RosTaskButtons({ robot }: { robot: RosRobot }) {
       >
         <Square size={17} fill="currentColor" /> Request STOP
       </button>
-    </>
+    </div>
   );
 }
 

@@ -1599,6 +1599,54 @@ h1 {
   letter-spacing: 0.04em;
   margin: 12px 0;
 }
+.real-nav-actions {
+  margin: 8px 0;
+}
+
+.real-nav-actions button {
+  min-height: 44px;
+  gap: 8px;
+}
+
+.real-nav-actions button svg {
+  flex-shrink: 0;
+}
+
+.real-nav-actions button.resume-action {
+  color: var(--success);
+  border-color: var(--success-border);
+  background: var(--success-soft);
+}
+
+.real-nav-actions button.cancel-action {
+  color: var(--warning);
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+}
+
+.real-nav-actions button.navigation-stop {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--danger);
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+}
+
+.real-nav-actions button.navigation-stop:not(:disabled):hover {
+  background: var(--danger-hover);
+}
+
+.stale-navigation-path {
+  opacity: .65;
+  stroke-dasharray: .08 .05;
+}
+
+@media (max-width: 420px) {
+  .real-nav-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
 .simulation-banner .navigation-stop {
   width: auto;
   margin: 0 0 0 auto;
