@@ -125,6 +125,9 @@ chờ STOP đã xác minh, sau đó mở
 một Terminal ngắn hạn để lưu map với tên mới. Nếu muốn giữ đúng ba Terminal,
 dùng lệnh lưu ở Terminal 3 sau khi dừng riêng Dashboard bằng Ctrl+C.
 
+Nếu Pi báo `MANUAL_PATH_BLOCKED` hoặc mất dữ liệu, nhả nút và chờ STOP.
+Sau khi vùng di chuyển thông thoáng và hệ thống sẵn sàng, nhấn lại để chạy.
+
 ```bash
 cd ~/Projects/PBL4_Dashboard
 ./amr-network.sh ros -- ros2 run my_amr amr_save_map tenda_phong_bao_ve

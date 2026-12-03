@@ -90,11 +90,11 @@ class RosControl:
         from rclpy.qos import QoSProfile, ReliabilityPolicy
         self.manual_message = TwistStamped
         self.manual_publisher = node.create_publisher(
-            TwistStamped, '/amr/manual_intent',
+            TwistStamped, '/amr/manual_web_intent',
             QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT,
                        lifespan=Duration(seconds=.15)))
         self.manual_owner = None
-        self.manual_token = ''
+        self.manual_press = 0
         self.manual_direction = None
         self.manual_until = 0.
         self.manual_speed = .045
@@ -111,14 +111,19 @@ class RosControl:
         self.stop_after = time.monotonic()
         self.setting_speed = None
         self.speed = None
+        self.command_ready = node.create_guard_condition(self.process_command)
         node.create_timer(.05, self.tick)
 
     def submit(self, operation, payload, owner):
         result = Future()
+        if operation == 'manual':
+            payload = dict(payload, received_ns=time.time_ns(), received_at=time.monotonic())
         try:
             self.commands.put_nowait((operation, payload, owner, result))
         except Full as exc:
             raise ValueError('ROS control queue busy') from exc
+        if operation == 'manual':
+            self.command_ready.trigger()
         return result
 
     def tick(self):
@@ -140,16 +145,18 @@ class RosControl:
                 self.lease.refresh()
             except (ValueError, OSError):
                 self.stop()
+        self.process_command()
+
+    def process_command(self):
         try:
             operation, payload, owner, result = self.commands.get_nowait()
         except Empty:
             return
-        if not result.set_running_or_notify_cancel():
-            return
-        try:
-            result.set_result(self.command(operation, payload, owner))
-        except (ValueError, OSError, RuntimeError) as exc:
-            result.set_exception(exc)
+        if result.set_running_or_notify_cancel():
+            try:
+                result.set_result(self.command(operation, payload, owner))
+            except (ValueError, OSError, RuntimeError) as exc:
+                result.set_exception(exc)
 
     def speed_read(self, future):
         if future.exception() is None:
@@ -165,17 +172,17 @@ class RosControl:
             self.handle.cancel_goal_async()
             self.handle = None
 
-    def publish_manual(self, phase):
+    def publish_manual(self, phase, stamp):
         message = self.manual_message()
-        message.header.stamp = self.node.get_clock().now().to_msg()
-        message.header.frame_id = f'{phase}/{self.manual_token}'
+        message.header.stamp.sec, message.header.stamp.nanosec = divmod(stamp, 1_000_000_000)
+        message.header.frame_id = f'manual/{self.manual_press}'
         if phase != 'stop':
             message.twist.linear.x, message.twist.angular.z = self.manual_direction
         self.manual_publisher.publish(message)
 
     def release_manual(self):
         if self.manual_owner is not None:
-            self.publish_manual('stop')
+            self.publish_manual('stop', time.time_ns())
             self.manual_owner = self.manual_direction = None
 
     def manual_command(self, operation, payload, owner, state):
@@ -194,6 +201,10 @@ class RosControl:
             if self.manual_owner is owner:
                 self.release_manual()
             return 'Manual STOP requested'
+        received_at = payload['received_at']
+        now = time.monotonic()
+        if now - received_at >= .15:
+            return None
         if phase == 'start':
             directions = dict(forward=(self.manual_speed, 0.), backward=(-self.manual_speed, 0.),
                               left=(0., .25), right=(0., -.25))
@@ -202,11 +213,11 @@ class RosControl:
                 raise ValueError('Manual direction needs verified STOP and a fresh hold')
             self.manual_direction = direction
             self.manual_owner = owner
-            self.manual_token = secrets.token_hex(16)
-        elif phase != 'hold' or self.manual_owner is not owner or time.monotonic() >= self.manual_until:
+            self.manual_press = payload['received_ns']
+        elif phase != 'hold' or self.manual_owner is not owner or now >= self.manual_until:
             return None
-        self.manual_until = time.monotonic() + .15
-        self.publish_manual(phase)
+        self.manual_until = received_at + .15
+        self.publish_manual(phase, payload['received_ns'])
         return None
 
     def stamped(self, target):
