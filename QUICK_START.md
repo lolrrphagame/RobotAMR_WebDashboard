@@ -149,13 +149,28 @@ Terminal 3 chạy. Khởi động lại 1 rồi 2 với map vừa lưu.
 ```bash
 # Terminal 2
 ./amr-network.sh laptop navigation web_control:=true rviz:=false \
-  map:="$HOME/dev_ws/maps/tenda_phong_bao_ve.yaml"
+  map:="$HOME/dev_ws/maps/my_home_01.yaml"
 ```
 
-Trong Dashboard đặt **Initial Pose** gần đúng vị trí và hướng robot, kiểm
-tra scan khớp map, chờ **READY** rồi đặt **Destination** và chạy một Goal ngắn.
-Sau Goal đầu, thử tuyến waypoint và Home thuộc chính map đó. Lấy CSV ở
-**Diagnostics → Motion Analysis** trước khi tắt Dashboard nếu cần giữ lịch sử.
+Mở Dashboard bằng `./start-dashboard-ros.sh` ở Terminal 3. Để dùng map khác,
+truyền đường dẫn YAML của map đó vào Terminal 2. Đặt **Initial Pose** gần đúng
+vị trí và hướng robot, kiểm tra scan khớp map, rồi chờ **READY**. Chọn
+**Destination**, **Heading** và chạy một Goal ngắn có người giám sát.
+
+- **Paused · Resume required** giữ Goal và các waypoint. Sau khi xử lý lý do
+  dừng và thấy STOP đã xác minh, nhấn **Resume mission** để tiếp tục.
+- **Request STOP** giữ nhiệm vụ ở trạng thái tạm dừng. **Cancel mission** kết
+  thúc nhiệm vụ. **Replace goal**, **Run route** hoặc **Go Home** gửi đích mới
+  từ phiên Operator đang giữ quyền. Dashboard kiểm tra đích và chờ STOP trước
+  khi gửi nhiệm vụ thay thế.
+- Tuyến đi theo thứ tự waypoint và tiếp tục từ điểm chưa được Nav2 xác nhận.
+  Home và các waypoint đã lưu thuộc tài khoản và map hiện tại.
+- Tải CSV tại **Diagnostics → Motion Analysis** trước khi tắt Dashboard nếu
+  cần giữ dữ liệu của phiên.
+
+Khi kiểm tra phần mềm với robot đứng yên, thêm `stationary_only:=true` vào cả
+Terminal 1 và Terminal 2. Các lệnh vận hành và cách [rollback Navigation](MASTER_ACCEPTANCE.md#rollback-navigation)
+dùng các checkout và overlay hiện có.
 
 ## RViz/Keyboard dự phòng và kiểm tra DDS
 

@@ -37,6 +37,10 @@ export type RosSample = LiveLayers & {
   navigation_task?: {
     phase?: string;
     resume_ready?: boolean;
+    automatic?: boolean;
+    reason?: string;
+    poses?: Pose[];
+    waypoint?: number;
   };
   web_result?: string;
   nav_speed?: number;
@@ -94,6 +98,11 @@ function idleForWeb(state: RosSample | null) {
       ["accepted", "executing", "canceling"].includes(status),
     )
   );
+}
+
+function canNavigate(state: RosSample | null) {
+  return state?.web_control === true
+    && (state.web_task_active === true || (idleForWeb(state) && state.ready === true));
 }
 
 export function useRosRobot(enabled: boolean) {
@@ -180,8 +189,9 @@ export function useRosRobot(enabled: boolean) {
       )
         return;
       if (
-        ["pose", "navigate", "route", "speed"].includes(type) &&
-        (!idleForWeb(state) || (type !== "pose" && !state?.ready))
+        ((type === "navigate" || type === "route") && !canNavigate(state)) ||
+        ((type === "pose" || type === "speed") &&
+          (!idleForWeb(state) || (type === "speed" && !state?.ready)))
       )
         return;
       socket.current.send(JSON.stringify({ type, csrf, ...payload }));
@@ -353,7 +363,7 @@ export function useRosRobot(enabled: boolean) {
     operator,
     web,
     idle,
-    canMove: idle && sample?.ready === true,
+    canMove: operator && connection === "connected" && canNavigate(sample),
     history,
     historyError,
     message,

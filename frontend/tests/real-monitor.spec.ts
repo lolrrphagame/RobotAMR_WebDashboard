@@ -21,6 +21,7 @@ async function mockRobot(
   let publishing = true;
   let active = false;
   let paused: boolean | null = null;
+  let taskGoal: { x: number; y: number; yaw: number } | null = null;
   let speed = 0.05;
   let mapName = "amr_home_trial_01";
   let mapId = "home-fixture";
@@ -97,11 +98,13 @@ async function mockRobot(
           manual_speed: 0.045,
           ready: (options.web ?? false) && paused === null,
           navigation_task:
-            paused === null
+            paused === null && !taskGoal
               ? undefined
               : {
-                  phase: "paused",
+                  phase: paused === null ? "running" : "paused",
                   resume_ready: paused,
+                  poses: taskGoal ? [taskGoal] : undefined,
+                  waypoint: 1,
                 },
           web_control: options.web ?? false,
           reason: "Stationary test",
@@ -162,6 +165,11 @@ async function mockRobot(
     },
     disconnect: () => {
       publishing = false;
+    },
+    acceptGoal: (goal: typeof taskGoal) => {
+      active = Boolean(goal);
+      taskGoal = goal;
+      paused = null;
     },
     pause: (canResume: boolean) => {
       active = true;
@@ -330,6 +338,49 @@ test("exclusive Web Control uses native requests for poses, Home, routes, Resume
     page.getByRole("button", { name: "Request STOP" }),
   ).toBeDisabled();
   expect(fixture.simulationRequests).toHaveLength(0);
+});
+
+test("rotated map round trip, cardinal headings and retained goal during replacement", async ({ page }) => {
+  const fixture = await mockRobot(page, { web: true });
+  await page.goto("/navigation");
+  const destination = page.getByRole("button", { name: "Destination", exact: true });
+  const heading = page.getByRole("button", { name: "Heading", exact: true });
+  for (const [dx, dy, yaw] of [
+    [.3, 0, 0], [0, .3, Math.PI / 2], [0, -.3, -Math.PI / 2], [-.3, 0, Math.PI],
+  ]) {
+    await destination.click();
+    await clickMap(page, -2.5, 3.5);
+    await heading.click();
+    await clickMap(page, -2.5 + dx, 3.5 + dy);
+    const button = page.getByRole("button", { name: "Start navigation" });
+    const index = fixture.operations.length;
+    await button.click();
+    await expect.poll(() => fixture.operations.length).toBe(index + 1);
+    const pose = fixture.operations[index].pose as { x: number; y: number; yaw: number };
+    expect(pose.x).toBeCloseTo(-2.5, 2);
+    expect(pose.y).toBeCloseTo(3.5, 2);
+    expect(Math.cos(pose.yaw)).toBeCloseTo(Math.cos(yaw), 1);
+    expect(Math.sin(pose.yaw)).toBeCloseTo(Math.sin(yaw), 1);
+  }
+  fixture.acceptGoal({ x: -2.8, y: 3.8, yaw: Math.PI / 2 });
+  fixture.pause(true);
+  const marker = page.getByTestId("active-goal");
+  await expect(marker).toHaveAttribute("transform", "translate(-2.8 -3.8) rotate(-90)");
+  await destination.click();
+  await clickMap(page, -2.05, 3.05); // Occupied cell at the rotated map origin.
+  await expect(marker).toHaveAttribute("transform", "translate(-2.8 -3.8) rotate(-90)");
+  await clickMap(page, -3, 4);
+  const beforeReplacement = fixture.operations.length;
+  await page.getByRole("button", { name: "Replace goal" }).click();
+  await expect.poll(() => fixture.operations.length).toBe(beforeReplacement + 1);
+  expect(fixture.operations.at(-1)?.type).toBe("navigate");
+  const replacement = fixture.operations.at(-1)?.pose as { x: number; y: number; yaw: number };
+  expect(replacement.x).toBeCloseTo(-3, 2);
+  expect(replacement.y).toBeCloseTo(4, 2);
+  fixture.acceptGoal(replacement);
+  await expect(marker).toHaveAttribute("transform", new RegExp(`translate\\(${replacement.x} ${-replacement.y}\\)`));
+  fixture.acceptGoal(null);
+  await expect(marker).toHaveCount(0);
 });
 
 test("mobile real monitoring uses all seven pages, live telemetry and the shared theme", async ({

@@ -41,6 +41,7 @@ class RosMonitor:
         self.drive_report_at = 0.
         self.error = None
         self.control = None
+        self.web_goal_token = None
         self.thread = threading.Thread(target=self.run, name='ros2-monitor')
         self.thread.start()
 
@@ -189,8 +190,8 @@ class RosMonitor:
 
         def project_path(key, task):
             msg = current.get(key, (None, 0.))[0]
-            if (msg is None or not msg.poses or not task
-                    or Time.from_msg(msg.header.stamp).nanoseconds < task.get('started_ns', 0)):
+            if (msg is None or not msg.poses or task.get('phase') != 'running'
+                    or Time.from_msg(msg.header.stamp).nanoseconds < task.get('dispatch_ns', 0)):
                 projected.pop(key, None)
                 return []
             previous = projected.get(key)
@@ -245,12 +246,16 @@ class RosMonitor:
                             if kind == 'navigate_through_poses':
                                 progress[kind]['remaining'] = feedback.number_of_poses_remaining
             active = any(state in active_codes.values() for state in actions.values())
-            task = status.get('task') or {}
+            task = dict(status.get('task') or {})
+            operator_id = task.pop('operator_id', None)
+            self.web_goal_token = (bytes.fromhex(operator_id) if isinstance(operator_id, str)
+                                   and len(operator_id) == 32 and operator_id.startswith('50424c34')
+                                   and all(c in '0123456789abcdef' for c in operator_id) else None)
             paused = task.get('phase') in ('paused', 'resume_requested')
-            if task.get('action') in actions and task.get('native_status'):
+            if task.get('action') and task.get('native_status'):
                 actions[task['action']] = task['native_status']
                 if task.get('total', 0) > 1:
-                    progress.setdefault(task['action'], {})['waypoint'] = task['waypoint']
+                    progress[task['action']] = dict(waypoint=task['waypoint'], total=task['total'])
             drive = dict(status.get('drive', {}))
             velocity = [odom.twist.twist.linear.x, odom.twist.twist.angular.z] if odom else None
             if status.get('web_control') and (
@@ -259,9 +264,16 @@ class RosMonitor:
                     or velocity is None or any(abs(value) > .001 for value in velocity)):
                 drive['stop_verified'] = False
             ready = bool(status.get('ready'))
-            if ready and status.get('web_control'):
-                ready = (self.control.navigate.server_is_ready()
-                         and self.control.waypoints.server_is_ready())
+            if status.get('web_control'):
+                web_actions_ready = (self.control.navigate.server_is_ready()
+                                     and self.control.waypoints.server_is_ready())
+                ready = ready and web_actions_ready
+                if task.get('resume_ready') and not web_actions_ready:
+                    task['resume_ready'] = False
+            if not task and self.control.replacement is not None and self.control.replacement_held:
+                task = dict(phase='paused', reason='Replacement paused by STOP or lost control connection',
+                            resume_ready=ready and drive.get('stop_verified') is True)
+                paused = True
             state = 'READY' if ready else 'NAVIGATION NOT READY'
             if node.count_publishers('/scan') == 0 and node.count_publishers('/odom') == 0:
                 state = 'ROS DISCONNECTED'
@@ -273,8 +285,12 @@ class RosMonitor:
                 state = ('MAPPING' if status['mode'] == 'mapping' else 'MANUAL')
                 if status.get('manual_active'):
                     state += ' · DRIVING'
-            elif ready and active:
+            elif task.get('phase') == 'canceling':
+                state = 'CANCELING'
+            elif task.get('phase') == 'running' or (ready and active):
                 state = 'RUNNING' if drive.get('state') == 'RUNNING' else 'GOAL ACTIVE'
+            elif self.control.replacement is not None:
+                state = 'REPLACING'
             elif odom is not None and drive.get('stop_verified') and not active and not ready:
                 state = 'STOPPED'
             transform = lookup('base_link', Time.from_msg(odom.header.stamp)) if odom else None
@@ -310,14 +326,23 @@ class RosMonitor:
                              beam_count=len(scan.ranges), range_max=scan.range_max,
                              angle_min=scan.angle_min, angle_max=scan.angle_max, returns=returns)
             timestamp = datetime.now(timezone.utc).isoformat()
-            has_telemetry = odom is not None or drive.get('measured_rpm') is not None
+            map_pose = pose(transform.translation, transform.rotation) if transform else None
+            odom_pose = pose(odom.pose.pose.position, odom.pose.pose.orientation) if odom else None
+            task_poses = task.get('poses') or []
+            goal = task_poses[task['waypoint'] - 1] if task_poses else None
+            position_error = heading_error = None
+            if goal is not None and map_pose is not None:
+                position_error = math.hypot(goal['x'] - map_pose['x'], goal['y'] - map_pose['y'])
+                heading_error = math.remainder(goal['yaw'] - map_pose['yaw'], math.tau)
+            result = status.get('result') or {}
+            has_telemetry = odom is not None or drive.get('measured_rpm') is not None or bool(task)
             with self.lock:
                 self.sample_at = time.monotonic()
                 self.sample = dict(
-                    state=state, timestamp=timestamp if has_telemetry else None, ready=ready, reason=(recent_fault or status).get(
+                    state=state, timestamp=timestamp if has_telemetry else None, ready=ready,
+                    reason=(recent_fault or {}).get('reason') or task.get('reason') or status.get(
                         'reason', 'No verified drive readiness'),
-                    pose=pose(transform.translation, transform.rotation) if transform else None,
-                    odometry=pose(odom.pose.pose.position, odom.pose.pose.orientation) if odom else None,
+                    pose=map_pose, odometry=odom_pose, drive_report_at=self.drive_report_at,
                     velocity=velocity,
                     requested=[requested.linear.x, requested.angular.z] if requested else None,
                     scan=points, laser=laser, lidar_available=scan_transform is not None,
@@ -332,7 +357,8 @@ class RosMonitor:
                     manual_speed=self.control.manual_speed,
                     web_result=self.control.last_result, nav_speed=self.control.speed,
                     navigation_result=status.get('result'),
-                    web_task_active=self.control.owner is not None,
+                    web_task_active=(self.control.owner is not None or self.web_goal_token is not None
+                                     or self.control.replacement is not None),
                     map_revision=self.grid['revision'] if self.grid else None,
                 )
                 if has_telemetry:
@@ -349,13 +375,29 @@ class RosMonitor:
                         left_target_rpm=target_left, right_target_rpm=target_right,
                         left_error_rpm=target_left - left if None not in (target_left, left) else None,
                         right_error_rpm=target_right - right if None not in (target_right, right) else None,
-                        limited_linear_mps=limited_linear, limited_angular_rad_s=limited_angular))
+                        limited_linear_mps=limited_linear, limited_angular_rad_s=limited_angular,
+                        goal_x=(goal or {}).get('x'), goal_y=(goal or {}).get('y'),
+                        goal_yaw_rad=(goal or {}).get('yaw'),
+                        map_x=(map_pose or {}).get('x'), map_y=(map_pose or {}).get('y'),
+                        map_yaw_rad=(map_pose or {}).get('yaw'),
+                        odom_x=(odom_pose or {}).get('x'), odom_y=(odom_pose or {}).get('y'),
+                        odom_yaw_rad=(odom_pose or {}).get('yaw'),
+                        goal_position_error_m=position_error, goal_heading_error_rad=heading_error,
+                        task_started_ns=task.get('started_ns'), native_started_ns=task.get('dispatch_ns'),
+                        task_phase=task.get('phase'), task_reason=task.get('reason'),
+                        waypoint=task.get('waypoint'), native_status=task.get('native_status'),
+                        stop_reason=drive.get('stop_reason'), command_revoke_reason=drive.get('last_revoke_reason'),
+                        command_revoke_ns=drive.get('last_revoke_ns'),
+                        feedback_stop_ns=drive.get('feedback_stop_ns'),
+                        uart_query_ms=drive.get('uart_query_ms'), joint_gap_ms=drive.get('joint_gap_ms'),
+                        task_result=result.get('status'), task_result_reason=result.get('reason'),
+                        task_finished_ns=result.get('finished_ns')))
         node.create_timer(.2, update)
         try:
             while not self.stopping.is_set():
                 executor.spin_once(timeout_sec=.1)
         finally:
-            self.control.stop()
+            self.control.suspend()
             listener.unregister()
             executor.shutdown()
             node.destroy_node()

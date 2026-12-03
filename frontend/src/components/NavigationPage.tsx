@@ -54,7 +54,7 @@ export function NavigationPage({
   const setSelected = selection?.set ?? setSimSelected;
   const grid = real ? real.grid : simulationGrid;
   const gridError = real ? real.mapError : mapError;
-  const selectable = real ? real.web && !!grid && !real.sample?.web_task_active : connected;
+  const selectable = real ? real.web && !!grid : connected;
   const [sequence, setSequence] = useState<WaypointName[]>([]);
   useEffect(() => {
     if (real) return;
@@ -94,6 +94,12 @@ export function NavigationPage({
   const goal = selected ?? { x: real?.sample?.pose?.x ?? (real ? 0 : 2),
     y: real?.sample?.pose?.y ?? (real ? 0 : 1), yaw: 0, name: "Destination" };
   const selectedFree = real && freeRosCell(grid, selected);
+  const task = real?.sample?.navigation_task;
+  const activeGoal = task?.poses?.[(task.waypoint ?? 1) - 1];
+  const draft = selected && activeGoal &&
+    selected.x === activeGoal.x && selected.y === activeGoal.y &&
+    Math.abs(selected.yaw - activeGoal.yaw) < 1e-9 ? null : selected;
+
   const names: WaypointName[] = ["A", "B", "C"];
   return (
     <>
@@ -138,6 +144,8 @@ export function NavigationPage({
               places={real?.places}
               data={data}
               selected={selected}
+              hideSelection={Boolean(real && selected && !draft)}
+              activeGoal={activeGoal}
               onSelect={setSelected}
               disabled={!selectable}
             />
@@ -260,7 +268,7 @@ export function NavigationPage({
                   <button disabled={!real.idle || !selectedFree}
                     onClick={() => real.send("pose", { pose: selected })}><Flag size={15} /> Set initial pose</button>
                   <button className="primary-action" disabled={!real.canMove || !selectedFree}
-                    onClick={() => real.send("navigate", { pose: selected })}><Play size={15} /> Start navigation</button>
+                    onClick={() => real.send("navigate", { pose: selected })}><Play size={15} /> {real.sample?.web_task_active ? "Replace goal" : "Start navigation"}</button>
                 </div>
                 <RosTaskButtons robot={real} />
                 {!real.web && <p className="muted">RViz monitoring. Navigation commands require an Operator and exclusive Web Control.</p>}

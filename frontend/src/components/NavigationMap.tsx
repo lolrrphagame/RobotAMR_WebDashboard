@@ -1,4 +1,5 @@
 import { laserWorldPoints } from "../sensors";
+import { mapCell, mapPoseTransform, mapToSvg, screenToMap } from "../utils/mapGeometry";
 import type { LidarFrame } from "../sensors";
 import { useMemo, useRef, useState } from "react";
 import {
@@ -61,6 +62,8 @@ export function NavigationMap({
   lidar,
   live,
   places,
+  activeGoal,
+  hideSelection,
 }: {
   grid: OccupancyGrid;
   data: Telemetry | null;
@@ -70,6 +73,8 @@ export function NavigationMap({
   lidar: LidarFrame | null;
   live?: LiveLayers;
   places?: { home: Goal | null; route: Goal[] };
+  activeGoal?: Pose;
+  hideSelection?: boolean;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{
@@ -88,7 +93,10 @@ export function NavigationMap({
   const vw = (live ? Math.max(bounds.width * 1.1, bounds.height * 1.45) : 9.2) / zoom;
   const vh = live ? vw * .75 : 6.9 / zoom;
   const points = (list: [number, number][]) =>
-    list.map(([x, y]) => `${x},${-y}`).join(" ");
+    list.map(([x, y]) => {
+      const point = mapToSvg({ x, y });
+      return `${point.x},${point.y}`;
+    }).join(" ");
   const heading = selected ?? data?.navigation.destination;
   const pose = live?.pose ?? data?.pose;
   const home = places ? places.home : data?.home;
@@ -195,29 +203,16 @@ export function NavigationMap({
             return;
           const matrix = svg.current.getScreenCTM();
           if (!matrix) return;
-          const point = new DOMPoint(e.clientX, e.clientY).matrixTransform(
-            matrix.inverse(),
-          );
-          const x = point.x,
-            y = -point.y;
+          const { x, y } = screenToMap(e.clientX, e.clientY, matrix);
           if (tool === "heading" && selected) {
             onSelect({
               ...selected,
               yaw: Math.atan2(y - selected.y, x - selected.x),
             });
           } else {
-            const dx = x - grid.origin.x, dy = y - grid.origin.y;
-            const c = Math.cos(grid.origin.yaw), s = Math.sin(grid.origin.yaw);
-            const inside = live
-              ? dx * c + dy * s >= 0 && dx * c + dy * s < grid.width * grid.resolution
-                && -dx * s + dy * c >= 0 && -dx * s + dy * c < grid.height * grid.resolution
+            const selectable = live ? mapCell(grid, { x, y }) === 0
               : x >= 0 && x <= 8 && y >= 0 && y <= 6;
-            if (!inside) return;
-            if (live) {
-              const col = Math.floor((dx * c + dy * s) / grid.resolution);
-              const row = Math.floor((-dx * s + dy * c) / grid.resolution);
-              if (grid.data[row * grid.width + col] !== 0) return;
-            }
+            if (!selectable) return;
             onSelect({
               x: live ? x : Math.round(x * 100) / 100,
               y: live ? y : Math.round(y * 100) / 100,
@@ -254,7 +249,7 @@ export function NavigationMap({
           </marker>
         </defs>
         {live && paths ? (
-          <g transform={`translate(${grid.origin.x} ${-grid.origin.y}) rotate(${-grid.origin.yaw * 180 / Math.PI}) scale(${grid.resolution})`}>
+          <g transform={`${mapPoseTransform(grid.origin)} scale(${grid.resolution})`}>
             <rect y={-grid.height} width={grid.width} height={grid.height} fill="var(--map-surface)" />
             <path d={paths.unknown} fill="var(--map-unknown)" />
             <path d={paths.occupied} fill="var(--map-occupied)" />
@@ -353,7 +348,7 @@ export function NavigationMap({
         {home && (
             <g
               data-testid="home-marker"
-              transform={`translate(${home.x} ${-home.y}) rotate(${(-home.yaw * 180) / Math.PI})`}
+              transform={mapPoseTransform(home)}
             >
               <path
                 d="M 0 -.21 L .21 0 L 0 .21 L -.21 0 Z"
@@ -401,15 +396,22 @@ export function NavigationMap({
               </g>
             ),
         )}
-        {heading && (
+        {activeGoal && (
+          <g data-testid="active-goal" transform={mapPoseTransform(activeGoal)}>
+            <circle r=".175" fill="var(--map-goal-fill)" stroke="var(--map-goal)" strokeWidth=".035" />
+            <line x2=".45" stroke="var(--map-goal)" strokeWidth=".035" markerEnd="url(#nav-arrow)" />
+          </g>
+        )}
+        {heading && !hideSelection && (
           <g
-            transform={`translate(${heading.x} ${-heading.y}) rotate(${(-heading.yaw * 180) / Math.PI})`}
+            transform={mapPoseTransform(heading)}
           >
             <circle
               r=".15"
               fill="var(--map-goal-fill)"
               stroke="var(--map-goal)"
               strokeWidth=".025"
+              strokeDasharray={live ? ".04 .025" : undefined}
             />
             <line
               x1="0"
@@ -440,7 +442,7 @@ export function NavigationMap({
         {pose && (
           <g
             data-testid={live ? "real-robot" : "virtual-robot"}
-            transform={`translate(${pose.x} ${-pose.y}) rotate(${(-pose.yaw * 180) / Math.PI})`}
+            transform={mapPoseTransform(pose)}
           >
             <circle
               r={grid.clearance_radius}
@@ -450,7 +452,7 @@ export function NavigationMap({
               strokeDasharray=".025 .025"
             />
             <rect
-              x="-.125"
+              x={live ? -.04 : -.125}
               y="-.125"
               width=".25"
               height=".25"
@@ -460,22 +462,22 @@ export function NavigationMap({
               strokeWidth=".025"
             />
             <rect
-              x="-.07"
-              y="-.17"
-              width=".14"
-              height=".05"
+              x={live ? -.0435 : -.07}
+              y={live ? -.16 : -.17}
+              width={live ? .087 : .14}
+              height={live ? .02 : .05}
               rx=".01"
               fill="var(--map-wheel)"
             />
             <rect
-              x="-.07"
-              y=".12"
-              width=".14"
-              height=".05"
+              x={live ? -.0435 : -.07}
+              y={live ? .14 : .12}
+              width={live ? .087 : .14}
+              height={live ? .02 : .05}
               rx=".01"
               fill="var(--map-wheel)"
             />
-            <circle cx="-.08" cy="0" r=".025" fill="var(--map-caster)" />
+            <circle cx={live ? .16 : -.08} cy="0" r={live ? .012 : .025} fill="var(--map-caster)" />
             <path
               d="M -.01 -.06 L .12 0 L -.01 .06"
               fill="none"

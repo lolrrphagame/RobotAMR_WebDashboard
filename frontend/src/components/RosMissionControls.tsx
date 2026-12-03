@@ -3,6 +3,7 @@ import type { RosRobot } from "../hooks/useRosRobot";
 import type { Goal, OccupancyGrid } from "../types";
 import { useState } from "react";
 import { HomeConfiguration } from "./HomeConfiguration";
+import { mapCell } from "../utils/mapGeometry";
 
 export function freeRosCell(grid: OccupancyGrid | null, target?: Goal | null) {
   if (
@@ -12,23 +13,20 @@ export function freeRosCell(grid: OccupancyGrid | null, target?: Goal | null) {
     Math.abs(target.yaw) > Math.PI
   )
     return false;
-  const x = target.x - grid.origin.x,
-    y = target.y - grid.origin.y;
-  const c = Math.cos(grid.origin.yaw),
-    s = Math.sin(grid.origin.yaw);
-  const col = Math.floor((c * x + s * y) / grid.resolution);
-  const row = Math.floor((-s * x + c * y) / grid.resolution);
-  return (
-    col >= 0 &&
-    col < grid.width &&
-    row >= 0 &&
-    row < grid.height &&
-    grid.data[row * grid.width + col] === 0
-  );
+  return mapCell(grid, target) === 0;
 }
 
 export function RosMissionStatus({ robot }: { robot: RosRobot }) {
   const state = robot.sample;
+  const task = state?.navigation_task;
+  const status = state?.state === "PAUSED"
+    ? task?.reason?.startsWith("Path unavailable") ? "Path unavailable"
+      : task?.automatic ? "Paused · waiting for recovery" : "Paused · Resume required"
+    : state?.state === "READY" && state.navigation_result
+      ? state.navigation_result.status === "succeeded" ? "Goal reached" : "Canceled"
+      : state?.state === "READY" ? "Navigation ready"
+        : state?.state === "RUNNING" || state?.state === "GOAL ACTIVE" ? "Navigating"
+          : state?.state;
   return (
     <section className="panel nav-events">
       <div className="panel-heading">
@@ -45,7 +43,7 @@ export function RosMissionStatus({ robot }: { robot: RosRobot }) {
           <div>
             <dt>Navigation state</dt>
             <dd data-testid="navigation-status">
-              {state?.state ?? "Unavailable"}
+              {status ?? "Unavailable"}
             </dd>
           </div>
           <div>
@@ -107,7 +105,7 @@ export function RosTaskButtons({ robot }: { robot: RosRobot }) {
     robot.connection === "connected" && robot.operator && (robot.web || task);
   return (
     <>
-      {task && robot.sample?.navigation_task?.phase === "paused" && (
+      {task && robot.sample?.navigation_task?.phase === "paused" && !robot.sample.navigation_task.automatic && (
         <button
           disabled={
             !robot.web ||

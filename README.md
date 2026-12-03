@@ -39,9 +39,12 @@ and choose the stationary Nav2 cap of 0.045 or 0.050 m/s. Named positions
 are retained in that browser for the signed-in account and active map. Use
 **Settings → Browser backup** to transfer these records and the theme to a
 new address or browser with the same account.
-Use Navigation for AMCL initial pose, Goal and heading. Real paths stay
-visible through a feedback pause and clear on completion, cancellation
-or abort.
+Use Navigation for AMCL Initial Pose, Goal and heading. The active Goal and
+waypoint position stay visible while paused. The path clears during a hold
+and reappears when a new native attempt publishes its plan. **Replace goal**,
+**Run route** and **Go Home** can replace a mission owned by the current
+operator after the bridge verifies STOP. **Request STOP** retains the task
+for an explicit **Resume mission**. **Cancel mission** ends it.
 
 Mapping mode shows the changing SLAM occupancy grid and uses the same
 manual controls for W/A/S/D and pointer holds. Physical Manual motion is
@@ -56,12 +59,15 @@ for Mapping, Keyboard, Navigation and rollback commands.
 For the independent simulation use `./start-dashboard-lan.sh` with
 the same private HTTPS configuration, or `./start-dashboard.sh` for
 loopback development. Stop the active launcher before selecting the
-other mode. Restarting the Dashboard never submits or resumes a mission. A live
-native Web task loses drive admission on authenticated connection loss,
-process death, or task lease expiry. On a feedback interruption, wait for READY
-and send a new task. To roll back this change, stop the Dashboard and rebuild
-revision `0885ea0`. The account, SQLite and Caddy CA paths are independent of
-the checkout.
+other mode. Loss of a WebSocket, backend process or control lease stops
+drive admission. An authorized operator can take up the paused task once the
+gate reports verified STOP and fresh feedback. Automatic recovery requires a
+monitored E-stop input on the Pi and a validated Nav2 path. During current
+hardware operation, wait for **Paused · Resume required** after a hold and
+confirm **Resume mission** once the stop cause has been resolved. The CSV
+export records active Goal, map/odometry pose, native action and pause reason
+alongside wheel and body velocity. See [Navigation acceptance and rollback](MASTER_ACCEPTANCE.md#navigation-ngày-04122026)
+for the three deployment revisions and stationary checks.
 
 
 Simulation uses React, TypeScript, Vite, Tailwind CSS, Recharts and FastAPI. In Simulation mode, the simulator supplies control, encoder and health data.

@@ -1,13 +1,17 @@
+from concurrent.futures import Future
 import fcntl
+from itertools import count
 import math
 from pathlib import Path
+from queue import PriorityQueue
 import time
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
-from app.ros_control import DriveLease, MapPose, map_cell
+from app.ros_control import BrowserOwner, DriveLease, MapPose, RosControl, map_cell
 
 
 def test_rotated_occupancy_and_map_bounds():
@@ -72,3 +76,60 @@ def test_resume_uses_the_owning_lease_without_extending_it():
             lease.request_resume()
     finally:
         lease.close()
+
+
+def test_stop_and_resume_keep_independent_operator_timestamps():
+    lease = DriveLease()
+    try:
+        lease.request_stop()
+        data = lease.path.read_bytes()
+        stop = int.from_bytes(data[16:24], 'big')
+        assert 0 < stop < lease.expiry
+        assert int.from_bytes(data[8:16], 'big') == 0
+        with pytest.raises(BlockingIOError):
+            DriveLease(lease.token)
+        lease.request_resume()
+        data = lease.path.read_bytes()
+        assert stop < int.from_bytes(data[8:16], 'big') < lease.expiry
+        assert int.from_bytes(data[16:24], 'big') == stop
+    finally:
+        lease.close()
+    resumed = DriveLease(lease.token)
+    try:
+        assert len(resumed.path.read_bytes()) == 8
+    finally:
+        resumed.close()
+
+
+
+def test_late_native_result_cannot_clear_the_replacement():
+    control = RosControl.__new__(RosControl)
+    control.task, control.result = Future(), Future()
+    control.owner, control.lease = object(), object()
+    current = control.task, control.result, control.owner, control.lease
+    late_result = Future()
+    late_result.set_result(SimpleNamespace(status=6))
+    control.completed(late_result)
+    control.accepted(late_result)
+    assert (control.task, control.result, control.owner, control.lease) == current
+
+
+
+def test_stop_precedes_an_older_queued_navigation_request():
+    control = RosControl.__new__(RosControl)
+    control.commands = PriorityQueue(maxsize=9)
+    control.command_order = count()
+    control.command_ready = SimpleNamespace(trigger=lambda: None)
+    control.operator_stop_at = 0.
+    control.lease = control.replacement = None
+    control.manual_owner = None
+    control.monitor = SimpleNamespace(snapshot=lambda: {})
+    owner = BrowserOwner()
+    goal = control.submit('navigate', {'pose': {}}, owner)
+    stop = control.submit('stop', {}, owner)
+    control.process_command()
+    assert 'STOP requested' in stop.result()
+    assert not goal.done()
+    control.process_command()
+    with pytest.raises(ValueError, match='preceded operator STOP'):
+        goal.result()

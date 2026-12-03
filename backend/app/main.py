@@ -170,7 +170,13 @@ async def ros_history(format: Literal["csv", "json"] = "csv"):
                                  **{key: row.get(field) for key, field in frontend_fields.items()})
                             for row in rows]}
     columns = ['timestamp', 'source', 'odom_linear_mps', 'odom_angular_rad_s',
-               'requested_linear_mps', 'requested_angular_rad_s', 'left_rpm', 'right_rpm']
+               'requested_linear_mps', 'requested_angular_rad_s', 'left_rpm', 'right_rpm',
+               'left_target_rpm', 'right_target_rpm', 'limited_linear_mps', 'limited_angular_rad_s',
+               'goal_x', 'goal_y', 'goal_yaw_rad', 'map_x', 'map_y', 'map_yaw_rad',
+               'odom_x', 'odom_y', 'odom_yaw_rad', 'goal_position_error_m', 'goal_heading_error_rad',
+               'task_started_ns', 'native_started_ns', 'task_phase', 'task_reason', 'waypoint',
+               'native_status', 'stop_reason', 'command_revoke_reason', 'command_revoke_ns', 'feedback_stop_ns',
+               'uart_query_ms', 'joint_gap_ms', 'task_result', 'task_result_reason', 'task_finished_ns']
     return Response(csv_export(rows, columns), media_type='text/csv',
                     headers={'Content-Disposition': 'attachment; filename="pbl4-ros2.csv"'})
 
@@ -204,6 +210,7 @@ async def ros_telemetry(socket: WebSocket):
             if not security.rate(('ros-ws', id(owner)), 12, 1):
                 await socket.close(code=1008)
                 return
+            owner.account = session['username']
             owner.deadline = time.monotonic() + 1.
             if data.get('type') == 'keepalive':
                 continue
