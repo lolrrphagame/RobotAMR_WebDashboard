@@ -2,7 +2,7 @@ import type { RosRobot } from "../hooks/useRosRobot";
 import { freeRosCell, RosMissionStatus, RosPlaces, RosTaskButtons } from "./RosMissionControls";
 import { rosMotion } from "./BodyVelocityTable";
 import type { LidarFrame } from "../sensors";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Flag,
   Home,
@@ -34,6 +34,7 @@ export function NavigationPage({
   lidar,
   real,
   selection,
+  manualPanel,
 }: {
   data: Telemetry | null;
   connected: boolean;
@@ -41,6 +42,7 @@ export function NavigationPage({
   stop: () => void;
   lidar: LidarFrame | null;
   real?: RosRobot;
+  manualPanel?: ReactNode;
   selection?: { goal: Goal | null; set: (goal: Goal) => void };
 }) {
   const [showLidar, setShowLidar] = useState(Boolean(real));
@@ -124,7 +126,7 @@ export function NavigationPage({
         <div className="navigation-main">
           {grid ? (
             <NavigationMap
-              key={real?.grid?.revision ?? "simulation"}
+              key={real?.sample?.map_id ?? (manualPanel ? "live-slam" : "simulation")}
               lidar={showLidar ? lidar : null}
               live={real ? {
                 pose: real.sample?.pose ?? null,
@@ -163,7 +165,7 @@ export function NavigationPage({
             <BodyVelocityTable motion={diagnostics?.motion} />
             </>}
           </section>
-          {real ? <RosMissionStatus robot={real} /> : <section className="panel nav-events">
+          {manualPanel ? <p role="status">{real?.sample?.reason}</p> : real ? <RosMissionStatus robot={real} /> : <section className="panel nav-events">
             <div className="panel-heading">
               <h2>Mission event stream</h2>
               <span className="tag">SIMULATION</span>
@@ -186,6 +188,7 @@ export function NavigationPage({
           </section>}
         </div>
         <div className="navigation-side">
+          {manualPanel ?? <>
           <section className="panel nav-controls">
             <div className="panel-heading">
               <h2>
@@ -519,6 +522,7 @@ export function NavigationPage({
               TF, LiDAR or hardware connection.
             </p>
           </div>
+          </>}
           </>}
         </div>
       </div>

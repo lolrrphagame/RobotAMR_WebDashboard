@@ -110,7 +110,7 @@ class SecurityMiddleware:
             path = scope['path']
             if ((scope['type'] == 'websocket' and path != '/ws/ros')
                     or (path.startswith('/api/') and path not in
-                        ('/api/health', '/api/ros/map', '/api/ros/history') and not path.startswith('/api/auth/'))):
+                        ('/api/health', '/api/ros/map', '/api/ros/maps', '/api/ros/history') and not path.startswith('/api/auth/'))):
                 return await reject(404, 'Endpoint unavailable in REAL ROS2 monitor mode')
         if scope['type']=='websocket':
             if security.lan and not origin:return await reject(403,'WebSocket Origin required')

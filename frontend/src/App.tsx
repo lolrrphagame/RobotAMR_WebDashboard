@@ -75,6 +75,7 @@ function Dashboard({ simulation }: { simulation: boolean }) {
   const [goal, setGoal] = useState<Goal | null>(null);
   const selection = { goal, set: setGoal };
   const rosSample = real?.sample;
+  useEffect(() => setGoal(null), [rosSample?.map_id]);
   const [page, setPage] = useState(pageFromPath);
   useEffect(() => {
     const navigate = () => setPage(pageFromPath());
@@ -304,13 +305,13 @@ function Dashboard({ simulation }: { simulation: boolean }) {
                       motor="right"
                     />
                   </div>
-                  <ManualControl real={Boolean(real)}
+                  <ManualControl real={Boolean(real)} robot={real}
                     readOnly={!operator}
                     connected={connected}
                     authority={live?.mode}
                     wheelLimit={live?.drive.max_rpm}
                     send={send}
-                    stop={stop}
+                    stop={real?.stop ?? stop}
                     release={release}
                   />
                 </div>
@@ -458,6 +459,10 @@ function Dashboard({ simulation }: { simulation: boolean }) {
             )}
             {page === "Navigation" && (
               <NavigationPage real={real} selection={real ? selection : undefined}
+                manualPanel={real?.sample?.mode === "mapping" ? <ManualControl
+                  real robot={real} connected={connected} readOnly={!operator}
+                  send={send} stop={real.stop} release={release}
+                /> : undefined}
                 lidar={
                   sensors.state === "READY" &&
                   sensors.bundle &&

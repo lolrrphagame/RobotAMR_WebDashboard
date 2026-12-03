@@ -150,11 +150,13 @@ class RosMonitor:
         node.create_subscription(OccupancyGrid, '/map', receive_map, status_qos)
         for kind, topic, key in (
             (LaserScan, '/scan', 'scan'), (Odometry, '/odom', 'odom'),
-            (RosPath, '/plan', 'global_plan'), (RosPath, '/local_plan', 'local_plan'),
             (Twist, '/amr/nav2_cmd_vel', 'command'),
         ):
             node.create_subscription(kind, topic, lambda msg, k=key: retain(k, msg),
                                      qos_profile_sensor_data)
+        for channel in ('global_plan', 'local_plan'):
+            node.create_subscription(RosPath, f'/amr/visualization/{channel}',
+                                     lambda msg, key=channel: retain(key, msg), status_qos)
         node.create_subscription(String, '/amr/navigation_state', readiness, status_qos)
         actions_types = dict(navigate_to_pose=NavigateToPose,
                              navigate_through_poses=NavigateThroughPoses,
@@ -183,21 +185,33 @@ class RosMonitor:
             except TransformException:
                 return None
 
-        def project_path(key):
-            msg = stamped(key, 2.)
-            if msg is None or not msg.poses:
+        projected = {}
+
+        def project_path(key, task):
+            msg = current.get(key, (None, 0.))[0]
+            if (msg is None or not msg.poses or not task
+                    or Time.from_msg(msg.header.stamp).nanoseconds < task.get('started_ns', 0)):
+                projected.pop(key, None)
                 return []
+            previous = projected.get(key)
+            if previous is not None and previous[0] is msg:
+                return previous[1]
             transform = None if msg.header.frame_id == 'map' else lookup(
                 msg.header.frame_id, Time.from_msg(msg.header.stamp))
             if msg.header.frame_id != 'map' and transform is None:
                 return []
             points = [(p.pose.position.x, p.pose.position.y)
                       for p in msg.poses[::max(1, math.ceil(len(msg.poses) / 400))]]
-            return points if transform is None else [
-                transform_point(point, transform.translation, transform.rotation) for point in points
-            ]
+            if transform is not None:
+                points = [transform_point(point, transform.translation, transform.rotation) for point in points]
+            projected[key] = (msg, points)
+            return points
 
         def update():
+            map_available = node.count_publishers('/map') == 1
+            if not map_available:
+                with self.lock:
+                    self.grid = None
             scan = stamped('scan', .50)
             odom = stamped('odom', .28, skew=.02)
             requested = fresh('command', .23)
@@ -255,6 +269,10 @@ class RosMonitor:
                 state = 'FAULT'
             elif paused:
                 state = 'PAUSED'
+            elif status.get('mode') in ('mapping', 'teleop'):
+                state = ('MAPPING' if status['mode'] == 'mapping' else 'MANUAL')
+                if status.get('manual_active'):
+                    state += ' · DRIVING'
             elif ready and active:
                 state = 'RUNNING' if drive.get('state') == 'RUNNING' else 'GOAL ACTIVE'
             elif odom is not None and drive.get('stop_verified') and not active and not ready:
@@ -303,10 +321,17 @@ class RosMonitor:
                     velocity=velocity,
                     requested=[requested.linear.x, requested.angular.z] if requested else None,
                     scan=points, laser=laser, lidar_available=scan_transform is not None,
-                    global_plan=project_path('global_plan'), local_plan=project_path('local_plan'),
+                    global_plan=project_path('global_plan', task), local_plan=project_path('local_plan', task),
                     actions=actions, progress=progress, drive=drive, navigation_task=task,
                     web_control=status.get('web_control') is True,
+                    mode=status.get('mode'), map_name=status.get('map_name'), map_id=status.get('map_id'),
+                    legacy_home_map=status.get('legacy_home_map') is True,
+                    manual_web=status.get('manual_web') is True,
+                    manual_ready=status.get('manual_ready') is True,
+                    manual_active=status.get('manual_active') is True,
+                    manual_speed=self.control.manual_speed,
                     web_result=self.control.last_result, nav_speed=self.control.speed,
+                    navigation_result=status.get('result'),
                     web_task_active=self.control.owner is not None,
                     map_revision=self.grid['revision'] if self.grid else None,
                 )

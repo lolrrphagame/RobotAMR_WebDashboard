@@ -14,7 +14,7 @@ const drive = {
 
 async function mockRobot(
   page: Page,
-  options: { web?: boolean; observer?: boolean } = {},
+  options: { web?: boolean; observer?: boolean; mapping?: boolean } = {},
 ) {
   const operations: Record<string, unknown>[] = [];
   const simulationRequests: string[] = [];
@@ -22,6 +22,8 @@ async function mockRobot(
   let active = false;
   let paused: boolean | null = null;
   let speed = 0.05;
+  let mapName = "amr_home_trial_01";
+  let mapId = "home-fixture";
   const state = options.web ? "READY" : "NAVIGATION NOT READY";
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
@@ -84,7 +86,15 @@ async function mockRobot(
       socket.send(
         JSON.stringify({
           timestamp: new Date().toISOString(),
-          state: paused === null ? state : "PAUSED",
+          state: options.mapping
+            ? "MAPPING"
+            : paused === null
+              ? state
+              : "PAUSED",
+          mode: options.mapping ? "mapping" : "navigation",
+          manual_web: options.mapping ?? false,
+          manual_ready: options.mapping ?? false,
+          manual_speed: 0.045,
           ready: (options.web ?? false) && paused === null,
           navigation_task:
             paused === null
@@ -109,6 +119,9 @@ async function mockRobot(
             [-2.55, 3.6],
           ],
           map_revision: 1,
+          map_name: options.mapping ? undefined : mapName,
+          map_id: options.mapping ? undefined : mapId,
+          legacy_home_map: mapId === "home-fixture",
           lidar_available: true,
           laser: {
             frame: "laser_frame",
@@ -143,6 +156,10 @@ async function mockRobot(
   return {
     operations,
     simulationRequests,
+    selectMap: (name: string, id: string) => {
+      mapName = name;
+      mapId = id;
+    },
     disconnect: () => {
       publishing = false;
     },
@@ -339,4 +356,43 @@ test("mobile real monitoring uses all seven pages, live telemetry and the shared
   ).toBeLessThanOrEqual(390);
   expect(fixture.operations).toHaveLength(0);
   expect(fixture.simulationRequests).toHaveLength(0);
+});
+
+test("Mapping shows hold-to-drive and releases the keyboard command on blur", async ({
+  page,
+}) => {
+  const fixture = await mockRobot(page, { mapping: true });
+  await page.goto("/navigation");
+  await expect(page.getByRole("button", { name: "Forward" })).toBeEnabled();
+  await page.keyboard.down("w");
+  await expect
+    .poll(() => fixture.operations.some((command) => command.phase === "hold"))
+    .toBeTruthy();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect.poll(() => fixture.operations.at(-1)?.phase).toBe("stop");
+  await page.keyboard.up("w");
+  const button = page.getByRole("button", { name: "Rotate right" });
+  const position = await button.boundingBox();
+  if (!position) throw Error("Manual button unavailable");
+  await page.mouse.move(
+    position.x + position.width / 2,
+    position.y + position.height / 2,
+  );
+  await page.mouse.down();
+  await expect.poll(() => fixture.operations.at(-1)?.direction).toBe("right");
+  await page.mouse.up();
+  await expect.poll(() => fixture.operations.at(-1)?.phase).toBe("stop");
+});
+
+test("Home stays with the active map identifier", async ({ page }) => {
+  const fixture = await mockRobot(page, { web: true });
+  await page.goto("/navigation");
+  await page.getByRole("button", { name: "Destination", exact: true }).click();
+  await clickMap(page, -2.5, 3.4);
+  await page.getByRole("button", { name: "Set Selected as Home" }).click();
+  await expect(page.getByTestId("home-marker")).toBeVisible();
+  fixture.selectMap("amr_classroom_defense", "classroom-fixture");
+  await expect(page.getByTestId("home-marker")).toHaveCount(0);
+  fixture.selectMap("amr_home_trial_01", "home-fixture");
+  await expect(page.getByTestId("home-marker")).toBeVisible();
 });

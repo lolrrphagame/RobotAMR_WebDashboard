@@ -1,6 +1,6 @@
 import type { RosRobot } from "../hooks/useRosRobot";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import type {
   AutonomousSpeedLimits,
   Telemetry,
@@ -347,36 +347,120 @@ function SimulationMotionSettings({
   );
 }
 
-export function MotionSettings(props: Parameters<typeof SimulationMotionSettings>[0] & { real?: RosRobot }) {
+function RosMapSettings({ robot }: { robot: RosRobot }) {
+  const [maps, setMaps] = useState<string[]>([]);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const request = new AbortController();
+    fetch("/api/ros/maps", { signal: request.signal })
+      .then(async (response) => {
+        if (!response.ok) throw Error("Saved maps unavailable");
+        const data = (await response.json()) as { maps: string[] };
+        if (!request.signal.aborted) setMaps(data.maps);
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setError(true);
+      });
+    return () => request.abort();
+  }, []);
+  return (
+    <section className="motion-limit-form" aria-label="ROS maps">
+      <h3>Maps</h3>
+      <p>
+        Active map{" "}
+        <strong>
+          {robot.sample?.map_name ??
+            (robot.sample?.mode === "mapping"
+              ? "Live SLAM map"
+              : "Unavailable")}
+        </strong>
+      </p>
+      <p className="muted">
+        {error
+          ? "Saved maps unavailable"
+          : maps.length
+            ? maps.join(" · ")
+            : "No saved maps"}
+      </p>
+    </section>
+  );
+}
+
+export function MotionSettings(
+  props: Parameters<typeof SimulationMotionSettings>[0] & { real?: RosRobot },
+) {
   const { real } = props;
   if (!real) return <SimulationMotionSettings {...props} />;
   return (
-    <section className="panel motion-settings" aria-labelledby="motion-settings-title">
-      <div className="panel-heading"><h2 id="motion-settings-title">Motion Control &amp; Speed Limits</h2></div>
+    <section
+      className="panel motion-settings"
+      aria-labelledby="motion-settings-title"
+    >
+      <div className="panel-heading">
+        <h2 id="motion-settings-title">Motion Control &amp; Speed Limits</h2>
+      </div>
       <div className="motion-settings-body">
         <div className="motion-authority">
           <span>Current control authority</span>
-          <strong data-testid="settings-motion-authority">{real.sample?.drive?.authority_state ?? "Unavailable"}</strong>
+          <strong data-testid="settings-motion-authority">
+            {real.sample?.drive?.authority_state ?? "Unavailable"}
+          </strong>
         </div>
         <div className="motion-limit-form">
           <fieldset disabled={!real.canMove}>
             <legend>Autonomous speed caps</legend>
             <div className="goal-coordinates motion-limit-fields">
-              <label>Nav2 linear speed
-                <select value={real.sample?.nav_speed ?? ""}
-                  onChange={e => {
+              <label>
+                Nav2 linear speed
+                <select
+                  value={real.sample?.nav_speed ?? ""}
+                  onChange={(e) => {
                     const value = Number(e.target.value);
-                    if (value === .045 || value === .05) real.send("speed", { value });
-                  }}>
-                  <option value="" disabled>Awaiting Nav2 cap</option>
-                  <option value={.045}>0.045 m/s</option>
-                  <option value={.05}>0.050 m/s</option>
+                    if (value === 0.045 || value === 0.05)
+                      real.send("speed", { value });
+                  }}
+                >
+                  <option value="" disabled>
+                    Awaiting Nav2 cap
+                  </option>
+                  <option value={0.045}>0.045 m/s</option>
+                  <option value={0.05}>0.050 m/s</option>
                 </select>
               </label>
             </div>
           </fieldset>
         </div>
-        <p className="muted">Changes require exclusive Web Control, verified STOP and no active goal.</p>
+        {real.sample?.manual_web && (
+          <fieldset
+            disabled={
+              !real.operator ||
+              !real.sample.manual_ready ||
+              real.sample.manual_active
+            }
+          >
+            <legend>Manual speed cap</legend>
+            <label>
+              Manual linear speed
+              <select
+                value={real.sample.manual_speed ?? ""}
+                onChange={(e) =>
+                  real.send("manual_speed", { value: Number(e.target.value) })
+                }
+              >
+                <option value="" disabled>
+                  Awaiting Manual cap
+                </option>
+                <option value={0.045}>0.045 m/s</option>
+                <option value={0.05}>0.050 m/s</option>
+              </select>
+            </label>
+          </fieldset>
+        )}
+        <p className="muted">
+          Changes require exclusive Web Control, verified STOP and no active
+          goal.
+        </p>
+        <RosMapSettings robot={real} />
         {real.message && <p role="status">{real.message}</p>}
       </div>
     </section>

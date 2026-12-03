@@ -130,6 +130,27 @@ async def ros_map():
     return grid
 
 
+@app.get("/api/ros/maps")
+async def ros_maps():
+    if app.state.ros is None:
+        raise HTTPException(404, 'ROS maps unavailable')
+    import yaml
+
+    directory = Path.home() / 'dev_ws/maps'
+    names = []
+    for path in sorted(directory.glob('*.yaml')):
+        try:
+            if path.is_symlink() or path.stat().st_size > 16_384:
+                continue
+            info = yaml.safe_load(path.read_text())
+            image = (directory / info['image']).resolve()
+            if image.parent == directory and image.is_file():
+                names.append(path.stem)
+        except (OSError, TypeError, ValueError, KeyError, yaml.YAMLError):
+            continue
+    return {'maps': names}
+
+
 @app.get("/api/ros/history")
 async def ros_history(format: Literal["csv", "json"] = "csv"):
     monitor = app.state.ros
@@ -192,7 +213,8 @@ async def ros_telemetry(socket: WebSocket):
                     raise ValueError('ROS control unavailable')
                 message = await asyncio.wait_for(asyncio.wrap_future(
                     control.submit(data.get('type'), data, owner)), timeout=1.)
-                await socket.send_json({'response': message})
+                if message is not None:
+                    await socket.send_json({'response': message})
             except (ValueError, KeyError, TypeError, OSError, RuntimeError, asyncio.TimeoutError) as exc:
                 await socket.send_json({'error': str(exc)[:180] or 'ROS control timed out'})
 

@@ -56,12 +56,33 @@ export type RosSample = LiveLayers & {
   progress?: Record<string, Record<string, number>>;
   drive?: RosDrive;
   map_revision?: number;
+  map_name?: string;
+  map_id?: string;
+  legacy_home_map?: boolean;
+  mode?: "navigation" | "mapping" | "teleop";
+  manual_web?: boolean;
+  manual_ready?: boolean;
+  manual_active?: boolean;
+  manual_speed?: number;
+  navigation_result?: { status: string; reason: string };
 };
 
-type Grid = OccupancyGrid & { revision: number };
+type Grid = OccupancyGrid & {
+  revision: number;
+  mapName?: string;
+  mode?: RosSample["mode"];
+};
 type Places = { home: Goal | null; route: Goal[] };
 type Operation =
-  "pose" | "navigate" | "route" | "speed" | "resume" | "cancel" | "stop";
+  | "pose"
+  | "navigate"
+  | "route"
+  | "speed"
+  | "manual"
+  | "manual_speed"
+  | "resume"
+  | "cancel"
+  | "stop";
 type History = Parameters<typeof historyToSample>[0];
 
 function storedGoal(value: unknown): value is Goal {
@@ -87,33 +108,53 @@ function idleForWeb(state: RosSample | null) {
 export function useRosRobot(enabled: boolean) {
   const { session } = useSession();
   const operator = session.role === "operator";
-  const storageKey = `pbl4-ros-places:${session.username}`;
-  const [places, setPlaces] = useState<Places>(() => {
+  const placesPrefix = `pbl4-ros-places:${session.username}`;
+  const socket = useRef<WebSocket | null>(null);
+  const latest = useRef<RosSample | null>(null);
+  const lastFrameAt = useRef(0);
+  const [sample, setSample] = useState<RosSample | null>(null);
+  const placesKey = sample?.map_id ? `${placesPrefix}:${sample.map_id}` : null;
+  const [savedPlaces, setPlaces] = useState<{
+    key: string;
+    value: Places;
+  } | null>(null);
+  const places =
+    savedPlaces && savedPlaces.key === placesKey
+      ? savedPlaces.value
+      : { home: null, route: [] };
+
+  useEffect(() => {
+    if (!placesKey) return;
+    let value: Places = { home: null, route: [] };
     try {
-      const stored = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+      const legacy =
+        sample?.legacy_home_map === true
+          ? localStorage.getItem(placesPrefix)
+          : null;
+      const stored = JSON.parse(
+        localStorage.getItem(placesKey) ?? legacy ?? "null",
+      );
       if (stored && Array.isArray(stored.route)) {
-        return {
+        value = {
           home: storedGoal(stored.home) ? stored.home : null,
           route: stored.route.filter(storedGoal).slice(0, 32),
         };
       }
     } catch {
-      /* Unavailable storage still permits a local draft. */
+      /* An unreadable entry starts with an empty route. */
     }
-    return { home: null, route: [] };
-  });
-  function save(next: Places) {
-    setPlaces(next);
+    setPlaces({ key: placesKey, value });
+  }, [placesKey, placesPrefix, sample?.legacy_home_map]);
+
+  function save(value: Places) {
+    if (!placesKey) return;
+    setPlaces({ key: placesKey, value });
     try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
+      localStorage.setItem(placesKey, JSON.stringify(value));
     } catch {
       /* Keep the draft in memory. */
     }
   }
-  const socket = useRef<WebSocket | null>(null);
-  const latest = useRef<RosSample | null>(null);
-  const lastFrameAt = useRef(0);
-  const [sample, setSample] = useState<RosSample | null>(null);
   const [grid, setGrid] = useState<Grid | null>(null);
   const [mapError, setMapError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -133,8 +174,13 @@ export function useRosRobot(enabled: boolean) {
         Date.now() - lastFrameAt.current > 1000
       )
         return;
+      if ((type === "manual" || type === "manual_speed") && !state?.manual_web)
+        return;
       if (type === "cancel" && !state?.web_task_active) return;
-      if (type === "stop" && !(state?.web_control || state?.web_task_active))
+      if (
+        type === "stop" &&
+        !(state?.web_control || state?.web_task_active || state?.manual_web)
+      )
         return;
       if (
         type === "resume" &&
@@ -251,7 +297,8 @@ export function useRosRobot(enabled: boolean) {
         setSample(null);
         setConnection("disconnected");
         ws.close();
-      } else if (operator) ws.send(JSON.stringify({ type: "keepalive", csrf }));
+      } else if (operator && !latest.current?.manual_web)
+        ws.send(JSON.stringify({ type: "keepalive", csrf }));
     }, 250);
     return () => {
       disposed = true;
@@ -284,19 +331,30 @@ export function useRosRobot(enabled: boolean) {
         )
           throw Error("Invalid occupancy grid");
         if (!request.signal.aborted)
-          setGrid({ ...next, clearance_radius: 0.28 });
+          setGrid({
+            ...next,
+            clearance_radius: 0.28,
+            mapName: sample?.map_id,
+            mode: sample?.mode,
+          });
       })
       .catch((error) => {
         if (!request.signal.aborted) setMapError(String(error));
       });
     return () => request.abort();
-  }, [revision, attempt]);
+  }, [revision, attempt, sample?.map_id, sample?.mode]);
 
   const web = operator && sample?.web_control === true;
   const idle = operator && idleForWeb(sample);
   return {
     sample,
-    grid: grid?.revision === revision ? grid : null,
+    grid:
+      (grid?.revision === revision && grid?.mapName === sample?.map_id) ||
+      (sample?.mode === "mapping" &&
+        grid?.mode === "mapping" &&
+        revision != null)
+        ? grid
+        : null,
     mapError,
     retryMap: () => setAttempt((n) => n + 1),
     connection,

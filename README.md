@@ -21,11 +21,20 @@ launch to select exclusive Web control. The Web backend and Navigation velocity 
 run as the same Linux user on the Laptop. Operators can set initial pose,
 send a native Goal, run a named route, use Home, request STOP or Cancel,
 and choose the stationary Nav2 cap of 0.045 or 0.050 m/s. Named positions
-are retained in that browser for the signed-in account and appear under
-Missions and Navigation. Use Navigation for the AMCL initial pose and
-goal heading, and Settings for the two Nav2 speed caps. Manual Control
-shows disabled teleoperation controls on a real robot. Camera, IMU and
-battery display Unavailable until a ROS interface supplies them.
+are retained in that browser for the signed-in account and active map.
+Use Navigation for AMCL initial pose, Goal and heading. Real paths stay
+visible through a feedback pause and clear on completion, cancellation
+or abort.
+
+Mapping mode shows the changing SLAM occupancy grid and uses the same
+manual controls for W/A/S/D and pointer holds. Physical Manual motion is
+disabled by default pending hardware acceptance. In a qualified exclusive
+Web Manual launch, Settings applies and displays the 0.045 or 0.050 m/s
+manual cap at verified STOP. The Navigation cap uses the existing Nav2
+parameter interface. Settings lists saved maps. Use the Laptop terminal
+to save a map and select the map on the next launch. See the
+[AMR bringup quick start](https://github.com/lolrrphagame/my_amr/blob/phase6f1-bringup/QUICK_START.md)
+for Mapping, Keyboard, Navigation and rollback commands.
 
 For the independent simulation use `./start-dashboard-lan.sh` with
 the same private HTTPS configuration, or `./start-dashboard.sh` for

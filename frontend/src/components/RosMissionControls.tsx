@@ -90,6 +90,11 @@ export function RosMissionStatus({ robot }: { robot: RosRobot }) {
             </div>
           ))}
         </dl>
+        {state?.navigation_result && !state.navigation_task?.phase && (
+          <p role="status">
+            {state.navigation_result.status} · {state.navigation_result.reason}
+          </p>
+        )}
         {robot.message && <p role="status">{robot.message}</p>}
       </div>
     </section>

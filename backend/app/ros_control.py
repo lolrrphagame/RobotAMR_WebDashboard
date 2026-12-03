@@ -77,7 +77,7 @@ def map_cell(grid, target):
 
 class RosControl:
     def __init__(self, node, monitor, active_goals):
-        from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
+        from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, TwistStamped
         from nav2_msgs.action import NavigateThroughPoses, NavigateToPose
         from rcl_interfaces.srv import GetParameters, SetParameters
         from rclpy.action import ActionClient
@@ -86,6 +86,18 @@ class RosControl:
         self.node, self.monitor, self.active_goals = node, monitor, active_goals
         self.commands = Queue(maxsize=8)
         self.pose_message, self.initial_message = PoseStamped, PoseWithCovarianceStamped
+        from rclpy.duration import Duration
+        from rclpy.qos import QoSProfile, ReliabilityPolicy
+        self.manual_message = TwistStamped
+        self.manual_publisher = node.create_publisher(
+            TwistStamped, '/amr/manual_intent',
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT,
+                       lifespan=Duration(seconds=.15)))
+        self.manual_owner = None
+        self.manual_token = ''
+        self.manual_direction = None
+        self.manual_until = 0.
+        self.manual_speed = .045
         self.uuid = UUID
         self.single, self.route = NavigateToPose, NavigateThroughPoses
         self.navigate = ActionClient(node, self.single, '/navigate_to_pose')
@@ -110,7 +122,12 @@ class RosControl:
         return result
 
     def tick(self):
-        web_control = self.monitor.snapshot().get('web_control')
+        state = self.monitor.snapshot()
+        web_control = state.get('web_control')
+        if self.manual_owner and (not self.manual_owner.valid()
+                                  or not state.get('manual_web')
+                                  or time.monotonic() >= self.manual_until):
+            self.release_manual()
         if self.speed is None and web_control and time.monotonic() >= self.next_speed_query:
             self.next_speed_query = time.monotonic() + 2.
             if self.read_parameters.service_is_ready():
@@ -148,6 +165,50 @@ class RosControl:
             self.handle.cancel_goal_async()
             self.handle = None
 
+    def publish_manual(self, phase):
+        message = self.manual_message()
+        message.header.stamp = self.node.get_clock().now().to_msg()
+        message.header.frame_id = f'{phase}/{self.manual_token}'
+        if phase != 'stop':
+            message.twist.linear.x, message.twist.angular.z = self.manual_direction
+        self.manual_publisher.publish(message)
+
+    def release_manual(self):
+        if self.manual_owner is not None:
+            self.publish_manual('stop')
+            self.manual_owner = self.manual_direction = None
+
+    def manual_command(self, operation, payload, owner, state):
+        if not state.get('manual_web'):
+            raise ValueError('Manual command requires exclusive Web Manual mode')
+        if operation == 'manual_speed':
+            speed = float(payload['value'])
+            if (self.manual_owner is not None or state.get('manual_active')
+                    or state.get('drive', {}).get('stop_verified') is not True
+                    or speed not in (.045, .05)):
+                raise ValueError('Manual speed needs verified STOP and an available cap')
+            self.manual_speed = speed
+            return 'Manual speed applied'
+        phase = payload.get('phase')
+        if phase == 'stop':
+            if self.manual_owner is owner:
+                self.release_manual()
+            return 'Manual STOP requested'
+        if phase == 'start':
+            directions = dict(forward=(self.manual_speed, 0.), backward=(-self.manual_speed, 0.),
+                              left=(0., .25), right=(0., -.25))
+            direction = directions.get(payload.get('direction'))
+            if self.manual_owner is not None or not state.get('manual_ready') or direction is None:
+                raise ValueError('Manual direction needs verified STOP and a fresh hold')
+            self.manual_direction = direction
+            self.manual_owner = owner
+            self.manual_token = secrets.token_hex(16)
+        elif phase != 'hold' or self.manual_owner is not owner or time.monotonic() >= self.manual_until:
+            return None
+        self.manual_until = time.monotonic() + .15
+        self.publish_manual(phase)
+        return None
+
     def stamped(self, target):
         msg = self.pose_message()
         msg.header.frame_id = 'map'
@@ -161,7 +222,11 @@ class RosControl:
         if not owner.valid():
             raise ValueError('Browser control connection expired')
         state = self.monitor.snapshot()
+        if operation in ('manual', 'manual_speed'):
+            return self.manual_command(operation, payload, owner, state)
         if operation in ('cancel', 'stop'):
+            if operation == 'stop':
+                self.release_manual()
             if operation == 'cancel' and self.owner is not owner:
                 raise ValueError('This connection does not own the task')
             self.stop()
