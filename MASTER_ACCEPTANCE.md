@@ -48,16 +48,21 @@ tới AMCL và costmap. Gate sở hữu quyền chuyển động và nhiệm v�
 Nav2 sở hữu kết quả native và kiểm tra đường. Pi sở hữu UART, RPM, encoder,
 watchdog, E-stop được đấu và verified STOP.
 
-Hai bản dùng cùng 15 tiến trình launch headless trong mock, 13 Laptop và 2 Pi,
-cùng với một node đọc DDS bổ sung bên trong mỗi tiến trình velocity/bridge.
-Đường lệnh có hai tầng trung gian, gate và bridge. Lượt này bỏ luồng deadline
-feedback qua biên mạng, epoch/token của vận tốc, lần xác nhận đường phụ bằng
-`/is_path_valid` trong gate và cơ chế hủy native action cho từng hold. BT vẫn
-dùng `IsPathValid` của Nav2 và thêm Wait đứng yên khi một lượt plan/control
-thất bại. Hai bảo vệ vào phiên còn lại là quyền Operator và zero mới sau
-startup, thay writer hoặc watchdog. UART/firmware vẫn xác minh liên kết, STOP
-và ARM theo thiết kế hiện có. Pi đọc lại hàng đợi DDS sâu một mẫu sau Q/ARM,
-ngay trước V, qua cùng executor và cùng luồng UART.
+Hai bản dùng 15 tiến trình launch headless, 13 Laptop và 2 Pi. Tổng cộng có
+26 ROS node khi graph chạy đủ, gồm 15 node chính, 2 node đọc DDS và 9 node
+nội bộ của Nav2/TF. Danh sách này tính riêng bringup, ngoài Dashboard và test
+client. Đường vận tốc có hai tầng trung gian, gate và bridge, trong cả hai bản.
+Gate bỏ lần xác nhận đường phụ bằng `/is_path_valid` và cơ chế hủy native
+action cho từng hold. Bốn cơ chế định thời đã bỏ gồm feedback deadline trên Pi,
+zero sớm 115 ms, chờ ổn định 350 ms và hạn 250 ms cho lần hỏi `IsPathValid`
+phụ. Hai cơ chế chờ phục hồi được thêm ở tầng nhiệm vụ và Nav2, gồm khoảng
+nghỉ 2 s giữa các native attempt và tối đa ba lần Wait 1 s trong BT.
+
+Cả hai bản dùng quyền Operator và zero mới khi startup, thay writer hoặc
+sau watchdog. Epoch/token tùy biến trên đường vận tốc được thay bằng DDS
+writer GID. UART/firmware tiếp tục xác minh liên kết, STOP và ARM. Pi đọc lại
+hàng đợi DDS sâu một mẫu sau Q/ARM, ngay trước V, qua cùng executor và cùng
+luồng UART.
 
 ### Nguyên nhân đã tái hiện
 
@@ -72,14 +77,15 @@ phải được đo riêng khi phân tích các lượt Wi-Fi thật.
 
 | Cơ chế | Baseline | Refactor và tác động |
 | --- | --- | --- |
-| DDS velocity | Depth 1, best effort, volatile, lifespan 230 ms. Frame mang epoch và hai hạn. | Cùng QoS. `TwistStamped` mang timestamp nguồn controller trong header. Pi dùng DDS source timestamp ban đầu khi cập nhật watchdog và chỉ nhận một writer. Tuổi tối đa 230 ms, trừ biên đồng hồ 20 ms. Watchdog dừng V khi mất lệnh. |
-| Feedback Navigation | Odom/odom TF 280 ms, scan/AMCL 500 ms trên Laptop. Pi còn nhận min-deadline của các nguồn. | Ngưỡng Laptop giữ nguyên. Pi kiểm tra tuổi lệnh, UART, encoder và E-stop cục bộ. Feedback thiếu → zero, giữ Goal. |
-| Costmap và TF | Local/global footprint 500/900 ms, TF chain, kiểm tra path thêm ở gate khi restart. | Giữ freshness và TF chain. Chờ local footprint xuất bản sau khi điều kiện phục hồi. Nav2 BT/collision projection xác minh đường cho lệnh mới. |
+| DDS velocity · `DEADMAN_S`, `CLOCK_OFFSET_NS` | Depth 1, best effort, volatile, lifespan 230 ms. Frame mang epoch và hai hạn. | Cùng QoS. `TwistStamped` mang timestamp nguồn controller trong header. Pi dùng DDS source timestamp ban đầu khi cập nhật watchdog và chỉ nhận một writer. Tuổi tối đa 230 ms, trừ biên đồng hồ 20 ms. Watchdog dừng V khi mất lệnh. |
+| Feedback Navigation · `NavigationFeedback.lifetime` | Odom/odom TF 280 ms, scan/AMCL 500 ms hữu dụng trên Laptop sau biên đồng hồ. Pi còn nhận min-deadline của các nguồn. | Ngưỡng Laptop giữ nguyên. Pi kiểm tra tuổi lệnh, UART, encoder và E-stop cục bộ. Feedback thiếu → zero, giữ Goal. |
+| Costmap và TF · `COSTMAPS` | Local/global footprint 500/900 ms, TF chain, kiểm tra path thêm ở gate khi restart. | Giữ freshness và TF chain. Chờ local footprint xuất bản sau khi điều kiện phục hồi. Nav2 BT/collision projection xác minh đường cho lệnh mới. |
 | Dự phòng zero | Gate gửi zero sớm ở nửa watchdog, ~115 ms. | Khi controller thực sự hết hạn 230 ms hoặc mất điều kiện an toàn, gate phát zero và Pi giữ watchdog. Không chốt Goal bằng timeout lệnh. |
 | Link và nguồn | Epoch và neutral handoff, trễ trạng thái bridge 230 ms, mất link khoảng 460 ms. | Giữ mốc độ tin cậy 230/460 ms để phân biệt hold và mất liên kết thực sự. GID writer và zero mới chốt biên vật lý. |
 | Phục hồi gate | 350 ms ổn định, sample scan/costmap mới, native retirement, kiểm tra path riêng. | Gộp sự kiện phục hồi vào một chu kỳ healthy → local costmap mới → verified STOP. Native đang chạy tiếp tục cùng action. Khi native abort, thử lại với khoảng chờ tối thiểu 2 s. |
-| ROS native | Acknowledgement 3 s, controller 20 Hz, controller patience 0,3 s, progress checker 25 s. | Giữ các mốc này. BT có tối đa ba lượt Wait/retry 1 s cho một đợt lỗi plan/control. 25 s là giới hạn thiếu tiến độ rõ rệt. |
-| Vận hành và UART | Browser lease 250 ms, heartbeat Web 1 s, RViz 800 ms. UART reply 75 ms, tick 60 ms, startup 5 s, đứng yên 250 ms trong tối đa 2 s để xác nhận STOP. | Giữ các bảo vệ. STOP, mất quyền, restart, lỗi UART/encoder/firmware hoặc E-stop latch cần người vận hành. |
+| ROS native · `ACK_TIMEOUT_S`, `failure_tolerance`, `movement_time_allowance` | Acknowledgement 3 s, controller 20 Hz, controller patience 0,3 s, progress checker 25 s. | Giữ các mốc này. BT có tối đa ba lượt Wait/retry 1 s cho một đợt lỗi plan/control. 25 s là giới hạn thiếu tiến độ. |
+| Kết nối BT · `default_server_timeout`, `wait_for_service_timeout` | Nav2 chờ phản hồi Action Server 20 ms và chờ Service/Action Server sẵn sàng 1000 ms. | Giữ hai mốc của BT. |
+| Vận hành và UART · `UART_TIMEOUT_S`, `SETTLE_S`, `SETTLE_TIMEOUT_S` | Browser lease 250 ms, heartbeat Web 1 s, RViz 800 ms. UART reply 75 ms, tick 60 ms, startup 5 s, đứng yên 250 ms trong tối đa 2 s để xác nhận STOP. Watchdog firmware 300 ms. | Giữ các bảo vệ. STOP, mất quyền, restart bridge, lỗi UART/encoder/firmware hoặc E-stop latch cần người vận hành. |
 
 `auto_resume` chỉ khả dụng khi Pi được cấu hình giám sát tiếp điểm E-stop.
 Một lần mất feedback thông thường vẫn giữ native action trên Pi hiện trường.
@@ -116,15 +122,24 @@ yêu cầu Resume sau các lần thực sự mất feedback.
 UART V mock có p50/p95/p99/max 6,21/6,25/6,28/7,38 ms. Lệnh góc đổi dấu
 thêm hai lần trong lượt dài. Bản mới giữ cùng native action qua tám trong
 chín gián đoạn. Khi scan mất 10 s và Nav2 tự ABORTED, gate dùng Goal người
-vận hành đã gửi và lập đường từ pose hiện tại. Goal checker, AMCL, thông số cơ khí,
-PI và mức RPM an toàn dùng các giá trị đã được kiểm tra ở lượt trước.
+vận hành đã gửi và lập đường từ pose hiện tại. Runtime dùng NavFn, Feasible
+RPP với lookahead 0,30 m, tiếp cận tối thiểu 0,03 m/s và rotate-to-heading
+0,25 rad/s. Mức sàn bánh trong Feasible RPP là 5,55 RPM. Goal checker dùng
+0,12 m và 0,20 rad. AMCL lấy cấu hình riêng với `update_min_d=0.05` m và
+`update_min_a=0.10` rad. Nhánh giảm góc để giữ cung khả thi tiếp tục được
+chiếu va chạm trước khi phát lệnh. Bridge giới hạn ramp 15 RPM/s và ESP32
+điều khiển PI.
 Các số mock trên dùng loopback DDS và tỷ lệ hoàn thành đo trên một Goal
 cho mỗi phiên bản. Khoảng trống có chủ ý làm tăng max interval. Tỷ lệ mất
 gói DDS vật lý cần đối chiếu hai đầu theo sequence hoặc capture riêng.
 
 Hồi quy mock đã chạy với vật cản xuất hiện, khu vực hẹp, góc 90° và 180°,
 thay Goal hợp lệ và từ chối Goal không hợp lệ, Cancel, Waypoint A→B→C,
-mất quyền, mất DDS, E-stop và callback cũ tới muộn. Web Manual hold-to-drive
+mất quyền, mất DDS, E-stop và callback cũ tới muộn. Đã chạy 10 Goal liên
+tiếp. Hai bài 90° và 180° có cập nhật vật cản hoàn thành trong 73,02 s và
+76,90 s. Bộ Web tích hợp chạy tuyến native, mất backend, hủy nhiệm vụ
+còn giữ và STOP khi mất phiên. Go Home được kiểm tra ở luồng Playwright.
+Web Manual hold-to-drive
 và keyboard hold đều được thử đủ 30 s. Kiểm thử mapping bao gồm lưu, chặn
 ghi đè và nạp lại map. Bộ kiểm thử Dashboard có 307 backend pass và một
 skip, 36 Playwright dev pass, 9 Playwright production pass và 4 LAN TLS
@@ -144,7 +159,8 @@ và encoder đứng yên lần nữa khi tắt.
 | Từ stamp encoder đến publish odometry | 200 | 1,76 / 2,25 / 7,83 / 36,77 |
 
 UART Q ở mẫu trạng thái cuối đo 30,39 ms. Launcher Pi với RPLIDAR báo
-`Can not start scan: 80008002` và dừng bringup, có xác minh STOP. Lượt đo
+`Can not start scan: 80008002`, rồi báo `SL_RESULT_OPERATION_TIMEOUT`
+khi thử lại với revision cuối. Mỗi lần bringup đều dừng và xác minh STOP. Lượt đo
 đứng yên dùng bridge Pi ở chế độ chỉ đọc encoder để kiểm chứng phần UART
 và ROS. Laptop nạp được map `my_home_01` 122 × 247 ô, độ phân giải
 0,05 m. Scan, hội tụ AMCL, chạy Goal, độ mượt và sai số đích trên sàn
@@ -159,6 +175,11 @@ Vận hành theo [ba Terminal trong Quick Start](QUICK_START.md). Pi dùng topic
 `/amr/navigation_cmd_vel` cho Navigation. Web tiếp tục cho phép thay Goal
 đang chạy hoặc pause sau khi xác minh đích và STOP. Đường cũ trong lúc pause
 hiển thị đứt nét, marker và tiến độ tiếp tục lấy từ nhiệm vụ đã nhận.
+Thay Goal khi nhiệm vụ đang chạy dùng Web Control. RViz gửi Goal mới khi
+Action Server đang rảnh. Task tồn tại trong NavigationTasks trên Laptop.
+Restart bridge Pi giữ Goal đang theo dõi ở Laptop và cần xác nhận. Restart
+chính NavigationTasks làm mất ROS action handle. Sau khi kiểm tra lại vị trí
+và trạng thái STOP, người vận hành cần gửi lại đích.
 
 Điểm quay lại là nhánh local `backup/navigation-before-continuous` tại mỗi
 repo. SHA cũ là ESP32_AMR `d549bb5`, my_amr `543488a`, Dashboard `29fbaa7`.
