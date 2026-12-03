@@ -25,7 +25,7 @@ async function mockRobot(
   let paused: boolean | null = null;
   let automatic = false;
   let taskGoal: { x: number; y: number; yaw: number } | null = null;
-  let speed = 0.05;
+  let speed = [options.mapping ? 0.045 : 0.05, 0.25];
   let mapName = "amr_home_trial_01";
   let mapId = "home-fixture";
   const state = options.web ? "READY" : "NAVIGATION NOT READY";
@@ -98,7 +98,16 @@ async function mockRobot(
           mode: options.mapping ? "mapping" : "navigation",
           manual_web: options.mapping ?? false,
           manual_ready: options.mapping ?? false,
-          manual_speed: 0.045,
+          speed_settings: {
+            mode: options.mapping ? "manual" : "navigation",
+            confirmed: speed,
+            choices: {
+              linear: [0.045, 0.05],
+              angular: [0.20, 0.25],
+              navigation_default: [0.05, 0.25],
+              manual_default: [0.045, 0.25],
+            },
+          },
           ready: (options.web ?? false) && paused === null,
           navigation_task:
             paused === null && !taskGoal
@@ -145,15 +154,15 @@ async function mockRobot(
           },
           actions: { navigate_to_pose: active ? "executing" : "succeeded" },
           web_task_active: active,
-          nav_speed: speed,
         }),
       );
     };
     socket.onMessage((message) => {
       const request = JSON.parse(String(message));
       if (request.type !== "keepalive") operations.push(request);
-      if (request.type === "speed") {
-        speed = request.value;
+      if (request.type === "speed" || request.type === "manual_speed") {
+        speed = request.restore ? [options.mapping ? 0.045 : 0.05, 0.25]
+          : [request.linear, request.angular];
         publish();
       }
     });
@@ -324,7 +333,11 @@ test("exclusive Web Control uses native requests for poses, Home, routes, Resume
   await nav(page, "Settings").click();
   const speed = page.getByRole("combobox", { name: "Nav2 linear speed" });
   await speed.selectOption("0.045");
-  await expect.poll(() => operations[4]?.value).toBe(0.045);
+  await page.getByRole("combobox", { name: "Nav2 rotation speed" }).selectOption("0.2");
+  await page.getByRole("button", { name: "Apply speeds" }).click();
+  await expect.poll(() => operations[4]?.linear).toBe(0.045);
+  expect(operations[4]?.angular).toBe(0.2);
+  await expect(page.getByText("Confirmed 0.045 m/s · 0.20 rad/s")).toBeVisible();
   await expect(speed.locator("option")).toHaveCount(3);
   fixture.pause(false);
   await nav(page, "Navigation").click();

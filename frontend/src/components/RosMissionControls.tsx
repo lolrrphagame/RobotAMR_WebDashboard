@@ -38,7 +38,8 @@ export function RosMissionStatus({ robot }: { robot: RosRobot }) {
       </div>
       <div className="nav-body">
         <p role="status" className="mission-reason">
-          {state?.reason ?? "Waiting for ROS 2 telemetry"}
+          {task?.resume_waiting ? `Resume queued · ${task.resume_waiting}` :
+            state?.reason ?? "Waiting for ROS 2 telemetry"}
         </p>
         <dl className="diagnostic-values">
           <div>
@@ -94,7 +95,8 @@ export function RosMissionStatus({ robot }: { robot: RosRobot }) {
             {state.navigation_result.status} · {state.navigation_result.reason}
           </p>
         )}
-        {robot.message && <p role="status">{robot.message}</p>}
+        {task?.resume_notice ? <p role="status">{task.resume_notice}</p>
+          : robot.message && <p role="status">{robot.message}</p>}
       </div>
     </section>
   );
@@ -112,7 +114,8 @@ export function RosTaskButtons({ robot }: { robot: RosRobot }) {
           disabled={
             !robot.web ||
             robot.connection !== "connected" ||
-            !robot.sample.navigation_task.resume_ready
+            !robot.sample.navigation_task.resume_ready ||
+            Boolean(robot.sample.navigation_task.resume_waiting)
           }
           onClick={() => robot.send("resume")}
         >

@@ -12,6 +12,15 @@ import time
 
 from pydantic import BaseModel, FiniteFloat, Field
 
+from .configuration import ConfigurationStore
+
+SPEED_PARAMETERS = ('FollowPath.desired_linear_vel', 'FollowPath.rotate_to_heading_angular_vel')
+
+
+class RosSpeedPreferences(BaseModel):
+    manual: tuple[FiniteFloat, FiniteFloat] | None = None
+    navigation: tuple[FiniteFloat, FiniteFloat] | None = None
+
 
 class MapPose(BaseModel):
     x: FiniteFloat
@@ -95,7 +104,7 @@ class RosControl:
     def __init__(self, node, monitor, active_goals):
         from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, TwistStamped
         from nav2_msgs.action import NavigateThroughPoses, NavigateToPose
-        from rcl_interfaces.srv import GetParameters, SetParameters
+        from rcl_interfaces.srv import GetParameters, SetParametersAtomically
         from rclpy.action import ActionClient
         from unique_identifier_msgs.msg import UUID
 
@@ -115,15 +124,16 @@ class RosControl:
         self.manual_press = 0
         self.manual_direction = None
         self.manual_until = 0.
-        self.manual_speed = .045
+        self.manual_speed = None
         self.uuid = UUID
         self.single, self.route = NavigateToPose, NavigateThroughPoses
         self.navigate = ActionClient(node, self.single, '/navigate_to_pose')
         self.waypoints = ActionClient(node, self.route, '/navigate_through_poses')
         self.initial = node.create_publisher(self.initial_message, '/initialpose', 10)
-        self.parameters = node.create_client(SetParameters, '/controller_server/set_parameters')
+        self.parameters = node.create_client(SetParametersAtomically, '/controller_server/set_parameters_atomically')
         self.read_parameters = node.create_client(GetParameters, '/controller_server/get_parameters')
         self.next_speed_query = 0.
+        self.speed_query = None
         self.task = self.owner = self.lease = self.handle = self.result = None
         self.last_result = None
         self.goal_token = None
@@ -135,6 +145,15 @@ class RosControl:
         self.stop_after = time.monotonic()
         self.setting_speed = None
         self.speed = None
+        self.speed_note = ''
+        self.restore_speed = True
+        config = Path(os.getenv('ROBOT_CONFIG_PATH', Path(__file__).resolve().parents[1] / 'data' / 'robot-config.json'))
+        self.speed_store = ConfigurationStore(config.with_name('ros-speeds.json'))
+        try:
+            self.speed_preferences = RosSpeedPreferences.model_validate(self.speed_store.read() or {})
+        except (OSError, ValueError):
+            self.speed_preferences = RosSpeedPreferences()
+            self.speed_note = 'Saved speed settings could not be read'
         self.command_ready = node.create_guard_condition(self.process_command)
         node.create_timer(.05, self.tick)
 
@@ -162,11 +181,7 @@ class RosControl:
                                   or not state.get('manual_web')
                                   or time.monotonic() >= self.manual_until):
             self.release_manual()
-        if self.speed is None and web_control and time.monotonic() >= self.next_speed_query:
-            self.next_speed_query = time.monotonic() + 2.
-            if self.read_parameters.service_is_ready():
-                request = self.read_parameters.srv_type.Request(names=['FollowPath.desired_linear_vel'])
-                self.read_parameters.call_async(request).add_done_callback(self.speed_read)
+        self.update_speeds(state)
         if self.owner and (not self.owner.valid() or not web_control):
             if self.lease is not None or self.replacement is not None:
                 self.suspend()
@@ -193,11 +208,132 @@ class RosControl:
             except (ValueError, OSError, RuntimeError) as exc:
                 result.set_exception(exc)
 
+    @staticmethod
+    def supported_speed(pair, choices):
+        return bool(pair and len(pair) == 2 and all(value in choices.get(key, ())
+                                                    for key, value in zip(('linear', 'angular'), pair)))
+
+    def speed_block(self, state, manual):
+        if not state.get('manual_web' if manual else 'web_control'):
+            return 'Exclusive Web Control required'
+        if self.manual_owner or state.get('manual_active'):
+            return 'Manual input is held'
+        if self.owner or self.replacement or state.get('navigation_task') or self.active_goals():
+            return 'Active mission'
+        if state.get('state') == 'FAULT' or not self.stationary(state):
+            return 'Verified STOP and stationary odometry required'
+        if not manual and (self.speed is None or not self.parameters.service_is_ready()):
+            return 'Controller unavailable'
+        if self.setting_speed is not None:
+            return 'Waiting for controller confirmation'
+        if not state.get('drive', {}).get('speed_choices'):
+            return 'Waiting for Motor Bridge speed limits'
+        return ''
+
+    def speed_status(self, state):
+        choices = state.get('drive', {}).get('speed_choices') or {}
+        mode = 'manual' if state.get('mode') in ('mapping', 'teleop') else 'navigation'
+        manual = mode == 'manual'
+        return dict(choices=choices, mode=mode, confirmed=self.manual_speed if manual else self.speed,
+                    blocked=self.speed_block(state, manual), message=self.speed_note)
+
+    def store_speed(self, mode, pair):
+        settings = self.speed_preferences.model_copy(update={mode: pair})
+        self.speed_store.write(settings)
+        self.speed_preferences = settings
+
+    def update_speeds(self, state):
+        choices = state.get('drive', {}).get('speed_choices') or {}
+        if self.manual_speed is None and choices.get('manual_default'):
+            saved = self.speed_preferences.manual
+            self.manual_speed = saved if self.supported_speed(saved, choices) else tuple(choices['manual_default'])
+        if not state.get('web_control'):
+            self.restore_speed = True
+        if not self.read_parameters.service_is_ready():
+            self.speed = None
+            self.restore_speed = True
+        now = time.monotonic()
+        if self.setting_speed is not None and now >= self.speed_deadline:
+            self.setting_speed.cancel()
+            self.setting_speed = None
+            self.speed_note = 'Controller confirmation timed out'
+        if now >= self.next_speed_query and self.setting_speed is None and self.read_parameters.service_is_ready():
+            self.next_speed_query = now + 2.
+            if self.speed_query is not None and not self.speed_query.done():
+                self.speed_query.cancel()
+            self.speed_query = self.read_parameters.call_async(
+                self.read_parameters.srv_type.Request(names=list(SPEED_PARAMETERS)))
+            self.speed_query.add_done_callback(self.speed_read)
+        saved = self.speed_preferences.navigation
+        if self.restore_speed and self.supported_speed(saved, choices) and not self.speed_block(state, False):
+            self.restore_speed = False
+            if saved != self.speed:
+                self.apply_navigation_speed(saved, persist=False)
+
     def speed_read(self, future):
-        if future.exception() is None:
+        if future is self.speed_query and self.setting_speed is None:
+            self.speed = self.speed_values(future)
+
+    @staticmethod
+    def speed_values(future):
+        if not future.cancelled() and future.exception() is None:
             values = future.result().values
-            if self.speed is None and values and values[0].type == 3:
-                self.speed = values[0].double_value
+            if len(values) == len(SPEED_PARAMETERS) and all(value.type == 3 for value in values):
+                return tuple(value.double_value for value in values)
+        return None
+
+    def apply_navigation_speed(self, pair, *, persist=True):
+        from rclpy.parameter import Parameter
+
+        def confirmed(future):
+            if self.setting_speed is not future:
+                return
+            self.setting_speed = None
+            self.speed = self.speed_values(future)
+            if self.speed != pair:
+                self.speed_note = 'Controller readback differs from requested speeds'
+                return
+            try:
+                if persist:
+                    self.store_speed('navigation', pair)
+            except ValueError:
+                self.speed_note = 'Speeds confirmed by Nav2 but could not be saved'
+                return
+            self.speed_note = 'Navigation speeds confirmed'
+
+        def configured(future):
+            if self.setting_speed is not future:
+                return
+            if future.cancelled() or future.exception() is not None or not future.result().result.successful:
+                self.setting_speed = None
+                self.speed_note = 'Controller rejected the requested speeds'
+                return
+            self.setting_speed = self.read_parameters.call_async(
+                self.read_parameters.srv_type.Request(names=list(SPEED_PARAMETERS)))
+            self.setting_speed.add_done_callback(confirmed)
+
+        self.restore_speed = False
+        self.speed_note = 'Waiting for controller confirmation'
+        self.speed_deadline = time.monotonic() + 3.
+        params = [Parameter(name, value=value).to_parameter_msg() for name, value in zip(SPEED_PARAMETERS, pair)]
+        self.setting_speed = self.parameters.call_async(self.parameters.srv_type.Request(parameters=params))
+        self.setting_speed.add_done_callback(configured)
+
+    def choose_speed(self, payload, state, mode):
+        blocked = self.speed_block(state, mode == 'manual')
+        if blocked:
+            raise ValueError(blocked)
+        choices = state['drive']['speed_choices']
+        if payload.get('restore') is True:
+            pair = tuple(choices[f'{mode}_default'])
+        elif 'value' in payload and 'linear' not in payload and 'angular' not in payload:
+            current = self.manual_speed if mode == 'manual' else self.speed
+            pair = (float(payload['value']), (current or choices[f'{mode}_default'])[1])
+        else:
+            pair = (float(payload['linear']), float(payload['angular']))
+        if not self.supported_speed(pair, choices):
+            raise ValueError('Choose available linear and angular speeds')
+        return pair
 
     def release_lease(self):
         if self.lease is not None:
@@ -318,13 +454,11 @@ class RosControl:
         if not state.get('manual_web'):
             raise ValueError('Manual command requires exclusive Web Manual mode')
         if operation == 'manual_speed':
-            speed = float(payload['value'])
-            if (self.manual_owner is not None or state.get('manual_active')
-                    or state.get('drive', {}).get('stop_verified') is not True
-                    or speed not in (.045, .05)):
-                raise ValueError('Manual speed needs verified STOP and an available cap')
-            self.manual_speed = speed
-            return 'Manual speed applied'
+            pair = self.choose_speed(payload, state, 'manual')
+            self.store_speed('manual', pair)
+            self.manual_speed = pair
+            self.speed_note = 'Manual speeds confirmed'
+            return self.speed_note
         phase = payload.get('phase')
         if phase == 'stop':
             if self.manual_owner is owner:
@@ -335,8 +469,11 @@ class RosControl:
         if now - received_at >= .15:
             return None
         if phase == 'start':
-            directions = dict(forward=(self.manual_speed, 0.), backward=(-self.manual_speed, 0.),
-                              left=(0., .25), right=(0., -.25))
+            if self.manual_speed is None:
+                raise ValueError('Motor Bridge speed limits unavailable')
+            linear, angular = self.manual_speed
+            directions = dict(forward=(linear, 0.), backward=(-linear, 0.),
+                              left=(0., angular), right=(0., -angular))
             direction = directions.get(payload.get('direction'))
             if self.manual_owner is not None or not state.get('manual_ready') or direction is None:
                 raise ValueError('Manual direction needs verified STOP and a fresh hold')
@@ -392,7 +529,7 @@ class RosControl:
                 operation, points, _, map_id = self.replacement
                 self.replacement = operation, points, owner, map_id
                 self.replacement_held = False
-                return 'Resume requested'
+                return 'Resume queued; waiting for safe motion'
             self.adopt(owner, state)
             if not self.can_manage(owner) or self.cancel_requested:
                 raise ValueError('This connection does not own the paused task')
@@ -400,7 +537,11 @@ class RosControl:
                 self.lease = DriveLease(self.goal_token)
             self.lease.request_resume()
             self.owner = owner
-            return 'Resume requested'
+            return 'Resume queued; waiting for safe motion'
+        if operation == 'speed':
+            pair = self.choose_speed(payload, state, 'navigation')
+            self.apply_navigation_speed(pair)
+            return self.speed_note
         replacing = operation in ('navigate', 'route') and (
             self.owner is not None or self.replacement is not None or state.get('web_task_active'))
         if replacing:
@@ -410,23 +551,6 @@ class RosControl:
         elif (self.owner is not None or self.setting_speed is not None or self.active_goals()
               or not self.stationary(state)):
             raise ValueError('Verified STOP and fresh stationary odometry with no active goal are required')
-        if operation == 'speed':
-            if not state.get('ready'):
-                raise ValueError('Navigation is unavailable')
-            speed = float(payload['value'])
-            if speed not in (.045, .05) or not self.parameters.service_is_ready():
-                raise ValueError('Choose the available 0.045 or 0.050 m/s setting')
-            from rclpy.parameter import Parameter
-            request = self.parameters.srv_type.Request()
-            request.parameters = [Parameter('FollowPath.desired_linear_vel', value=speed)
-                                  .to_parameter_msg()]
-            self.setting_speed = self.parameters.call_async(request)
-            def configured(future):
-                self.setting_speed = None
-                if all(item.successful for item in future.result().results):
-                    self.speed = speed
-            self.setting_speed.add_done_callback(configured)
-            return 'Speed request submitted'
         grid = self.monitor.map()
         if grid is None:
             raise ValueError('Live map unavailable')

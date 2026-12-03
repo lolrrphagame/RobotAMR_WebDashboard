@@ -444,6 +444,67 @@ function BrowserBackup({ reload }: { reload: () => void }) {
   );
 }
 
+function RosSpeedSettings({ robot }: { robot: RosRobot }) {
+  const [draft, setDraft] = useState<[number, number] | null>(null);
+  const settings = robot.sample?.speed_settings;
+  const manual = settings?.mode === "manual";
+  const selected = draft ?? settings?.confirmed;
+  const blocked = !robot.operator ? "Operator access required"
+    : robot.connection !== "connected" ? "ROS 2 disconnected"
+    : !(manual ? robot.sample?.manual_web : robot.web) ? "Exclusive Web Control required"
+    : !settings ? "Waiting for controller and Motor Bridge speed limits"
+    : settings.blocked ?? "";
+  const options = settings?.choices;
+  const fields = [
+    { label: manual ? "Manual linear speed" : "Nav2 linear speed", unit: "m/s", values: options?.linear },
+    { label: manual ? "Manual angular speed" : "Nav2 rotation speed", unit: "rad/s", values: options?.angular },
+  ];
+  const operation = manual ? "manual_speed" : "speed";
+  return (
+    <form className="motion-limit-form" onSubmit={(event) => {
+      event.preventDefault();
+      if (selected && !blocked) robot.send(operation, { linear: selected[0], angular: selected[1] });
+    }}>
+      <fieldset disabled={Boolean(blocked)}>
+        <legend>{manual ? "Manual Control" : "Autonomous Navigation"}</legend>
+        <div className="goal-coordinates motion-limit-fields">
+          {fields.map(({ label, unit, values }, index) => (
+            <label key={label}>
+              {label}
+              <select value={selected?.[index] ?? ""} onChange={(event) => {
+                const pair: [number, number] = [selected?.[0] ?? 0, selected?.[1] ?? 0];
+                pair[index] = Number(event.target.value);
+                setDraft(pair);
+              }}>
+                <option value="" disabled>Awaiting confirmed setting</option>
+                {values?.map((value) => <option key={value} value={value}>
+                  {value.toFixed(index === 0 ? 3 : 2)} {unit}
+                </option>)}
+              </select>
+            </label>
+          ))}
+        </div>
+        <div className="motion-settings-actions">
+          <button className="primary-action" disabled={!selected}>Apply speeds</button>
+          <button className="secondary-button" type="button" onClick={() => {
+            const defaults = manual ? options?.manual_default : options?.navigation_default;
+            if (!defaults) return;
+            setDraft(defaults);
+            robot.send(operation, { restore: true });
+          }}>Restore defaults</button>
+        </div>
+      </fieldset>
+      <p className="muted">
+        Confirmed {settings?.confirmed
+          ? `${settings.confirmed[0].toFixed(3)} m/s · ${settings.confirmed[1].toFixed(2)} rad/s`
+          : "settings unavailable"}
+      </p>
+      {blocked && <p className="muted">{blocked}</p>}
+      {settings?.message && <p role="status">{settings.message}</p>}
+    </form>
+  );
+}
+
 export function MotionSettings(
   props: Parameters<typeof SimulationMotionSettings>[0] & { real?: RosRobot },
 ) {
@@ -464,60 +525,7 @@ export function MotionSettings(
             {real.sample?.drive?.authority_state ?? "Unavailable"}
           </strong>
         </div>
-        <div className="motion-limit-form">
-          <fieldset disabled={!real.canMove}>
-            <legend>Autonomous speed caps</legend>
-            <div className="goal-coordinates motion-limit-fields">
-              <label>
-                Nav2 linear speed
-                <select
-                  value={real.sample?.nav_speed ?? ""}
-                  onChange={(e) => {
-                    const value = Number(e.target.value);
-                    if (value === 0.045 || value === 0.05)
-                      real.send("speed", { value });
-                  }}
-                >
-                  <option value="" disabled>
-                    Awaiting Nav2 cap
-                  </option>
-                  <option value={0.045}>0.045 m/s</option>
-                  <option value={0.05}>0.050 m/s</option>
-                </select>
-              </label>
-            </div>
-          </fieldset>
-        </div>
-        {real.sample?.manual_web && (
-          <fieldset
-            disabled={
-              !real.operator ||
-              !real.sample.manual_ready ||
-              real.sample.manual_active
-            }
-          >
-            <legend>Manual speed cap</legend>
-            <label>
-              Manual linear speed
-              <select
-                value={real.sample.manual_speed ?? ""}
-                onChange={(e) =>
-                  real.send("manual_speed", { value: Number(e.target.value) })
-                }
-              >
-                <option value="" disabled>
-                  Awaiting Manual cap
-                </option>
-                <option value={0.045}>0.045 m/s</option>
-                <option value={0.05}>0.050 m/s</option>
-              </select>
-            </label>
-          </fieldset>
-        )}
-        <p className="muted">
-          Changes require exclusive Web Control, verified STOP and no active
-          goal.
-        </p>
+        <RosSpeedSettings key={real.sample?.speed_settings?.mode} robot={real} />
         <RosMapSettings robot={real} />
         <BrowserBackup reload={real.reloadPlaces} />
         {real.message && <p role="status">{real.message}</p>}

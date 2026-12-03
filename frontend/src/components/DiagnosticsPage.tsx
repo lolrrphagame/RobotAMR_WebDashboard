@@ -108,7 +108,8 @@ export function DiagnosticsPage({
         aria-labelledby={`diagnostics-${tab.replaceAll(" ", "-")}`}
       >
         {tab === "Motors" && <MotorDiagnostics data={data} history={history} real={real} />}
-        {tab === "Motion Analysis" && <MotionAnalysis history={history} real={Boolean(real)} />}
+        {tab === "Motion Analysis" && <MotionAnalysis history={history} real={Boolean(real)}
+          configuredSpeed={real?.sample?.speed_settings?.confirmed} />}
         {tab === "System Health" && <SystemHealth history={history} real={Boolean(real)} />}
         {tab === "Communication" && (real ? <RosDriveStatus sample={real.sample} /> : <Communication data={data} />)}
         {tab === "Events" && (real ? <section className="panel"><div className="panel-heading"><h2>Navigation status</h2></div>

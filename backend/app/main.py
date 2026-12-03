@@ -170,6 +170,7 @@ async def ros_history(format: Literal["csv", "json"] = "csv"):
                                  **{key: row.get(field) for key, field in frontend_fields.items()})
                             for row in rows]}
     columns = ['timestamp', 'source', 'odom_linear_mps', 'odom_angular_rad_s',
+               'configured_linear_mps', 'configured_angular_rad_s',
                'requested_linear_mps', 'requested_angular_rad_s', 'left_rpm', 'right_rpm',
                'left_target_rpm', 'right_target_rpm', 'limited_linear_mps', 'limited_angular_rad_s',
                'goal_x', 'goal_y', 'goal_yaw_rad', 'map_x', 'map_y', 'map_yaw_rad',

@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.ros_control import BrowserOwner, DriveLease, MapPose, RosControl, map_cell
+from app.configuration import ConfigurationStore
+from app.ros_control import BrowserOwner, DriveLease, MapPose, RosControl, RosSpeedPreferences, map_cell
 
 
 def test_rotated_occupancy_and_map_bounds():
@@ -23,6 +24,53 @@ def test_rotated_occupancy_and_map_bounds():
         map_cell(grid, MapPose(x=-1.9, y=1.25, yaw=0))
     with pytest.raises(ValueError):
         MapPose(x=float('nan'), y=0, yaw=0)
+
+
+def test_manual_speed_validation_and_saved_preferences(tmp_path):
+    control = RosControl.__new__(RosControl)
+    control.speed_store = ConfigurationStore(tmp_path / 'ros-speeds.json')
+    control.speed_preferences = RosSpeedPreferences()
+    control.manual_owner = control.owner = control.replacement = control.setting_speed = None
+    control.active_goals = lambda: False
+    state = dict(manual_web=True, velocity=(0., 0.), drive=dict(
+        stop_verified=True, speed_choices=dict(linear=(.045, .05), angular=(.20, .25),
+                                               manual_default=(.045, .25))))
+    assert control.manual_command('manual_speed', dict(linear=.05, angular=.20), None, state)
+    assert RosSpeedPreferences.model_validate(control.speed_store.read()).manual == (.05, .20)
+    state['manual_active'] = True
+    with pytest.raises(ValueError, match='Manual input'):
+        control.manual_command('manual_speed', dict(restore=True), None, state)
+    state['manual_active'] = False
+    with pytest.raises(ValueError, match='available'):
+        control.manual_command('manual_speed', dict(linear=.06, angular=.20), None, state)
+    assert control.manual_speed == (.05, .20)
+    control.manual_command('manual_speed', dict(restore=True), None, state)
+    assert RosSpeedPreferences.model_validate(control.speed_store.read()).manual == (.045, .25)
+
+
+def test_saved_navigation_speed_is_restored_once_at_verified_stop(tmp_path):
+    store = ConfigurationStore(tmp_path / 'ros-speeds.json')
+    store.write(RosSpeedPreferences(navigation=(.045, .20)))
+    control = RosControl.__new__(RosControl)
+    control.speed_preferences = RosSpeedPreferences.model_validate(store.read())
+    control.manual_speed = None
+    control.speed = (.05, .25)
+    control.restore_speed = True
+    control.next_speed_query = float('inf')
+    control.manual_owner = control.owner = control.replacement = control.setting_speed = None
+    control.active_goals = lambda: False
+    control.read_parameters = control.parameters = SimpleNamespace(service_is_ready=lambda: True)
+    writes = []
+    control.apply_navigation_speed = lambda pair, *, persist: writes.append((pair, persist))
+    state = dict(web_control=True, velocity=(.05, 0.), drive=dict(
+        stop_verified=False, speed_choices=dict(linear=(.045, .05), angular=(.20, .25))))
+    control.update_speeds(state)
+    assert not writes
+    state['velocity'] = (0., 0.)
+    state['drive']['stop_verified'] = True
+    control.update_speeds(state)
+    control.update_speeds(state)
+    assert writes == [((.045, .20), False)]
 
 
 def test_kernel_invalidates_lease_on_sigkill():

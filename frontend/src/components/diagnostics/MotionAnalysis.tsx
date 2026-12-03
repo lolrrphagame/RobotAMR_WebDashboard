@@ -215,7 +215,11 @@ const channels = [
   },
 ];
 
-export function MotionAnalysis({ history, real = false }: { history: Sample[]; real?: boolean }) {
+export function MotionAnalysis({ history, real = false, configuredSpeed }: {
+  history: Sample[];
+  real?: boolean;
+  configuredSpeed?: readonly [number, number];
+}) {
   const [seconds, setSeconds] = useState(30);
   const samples = useMemo(
     () => historyWindow(history, seconds),
@@ -248,6 +252,9 @@ export function MotionAnalysis({ history, real = false }: { history: Sample[]; r
         </label>
       </div>
       <p className="diagnostics-notice motion-comparisons">
+        {configuredSpeed && (
+          <span><strong>Configured speed</strong> · {configuredSpeed[0].toFixed(3)} m/s · {configuredSpeed[1].toFixed(2)} rad/s</span>
+        )}
         <span>
           <strong>Command limiting</strong> · Requested vs limited body velocity
         </span>

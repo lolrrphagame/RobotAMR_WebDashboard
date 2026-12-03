@@ -194,10 +194,10 @@ export function ManualControl({
           STOP
         </button>
       </div>
-      {manual && (
+      {manual && robot?.sample?.speed_settings?.confirmed && (
         <p className="safety-note">
-          Manual cap {robot?.sample?.manual_speed?.toFixed(3)} m/s · turn 0.25
-          rad/s
+          Manual cap {robot.sample.speed_settings.confirmed[0].toFixed(3)} m/s
+          · turn {robot.sample.speed_settings.confirmed[1].toFixed(2)} rad/s
         </p>
       )}
       {manual && (

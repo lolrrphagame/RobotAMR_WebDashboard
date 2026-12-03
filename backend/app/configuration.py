@@ -5,7 +5,7 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
-from pydantic import Field
+from pydantic import BaseModel, Field
 from .drive import DifferentialDrive, DriveConfig
 from .models import (
     AUTONOMOUS_SPEED_LIMIT_RANGES, WHEEL_CONSTRAINT_RANGES,
@@ -47,7 +47,7 @@ class ConfigurationStore:
             raise ValueError("Configuration file exceeds 64 KiB")
         return json.loads(raw)
 
-    def write(self, config: SavedConfiguration):
+    def write(self, config: BaseModel):
         temp_path = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)

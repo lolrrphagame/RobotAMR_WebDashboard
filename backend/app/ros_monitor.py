@@ -359,23 +359,25 @@ class RosMonitor:
                     manual_web=status.get('manual_web') is True,
                     manual_ready=status.get('manual_ready') is True,
                     manual_active=status.get('manual_active') is True,
-                    manual_speed=self.control.manual_speed,
-                    web_result=self.control.last_result, nav_speed=self.control.speed,
+                    web_result=self.control.last_result,
                     navigation_result=status.get('result'),
                     web_task_active=(self.control.owner is not None or self.web_goal_token is not None
                                      or self.control.replacement is not None),
                     map_revision=self.grid['revision'] if self.grid else None,
                 )
+                self.sample['speed_settings'] = self.control.speed_status(self.sample)
                 if has_telemetry:
                     left, right = drive.get('measured_rpm') or (None, None)
                     limited_linear, limited_angular = drive.get('limited_body') or (None, None)
                     target_left, target_right = drive.get('limited_rpm') or (None, None)
+                    configured_linear, configured_angular = self.sample['speed_settings']['confirmed'] or (None, None)
                     self.history.append(dict(
                         timestamp=timestamp,
                         source='ros2', odom_linear_mps=velocity[0] if velocity is not None else None,
                         odom_angular_rad_s=velocity[1] if velocity is not None else None,
                         requested_linear_mps=requested.linear.x if requested else None,
                         requested_angular_rad_s=requested.angular.z if requested else None,
+                        configured_linear_mps=configured_linear, configured_angular_rad_s=configured_angular,
                         left_rpm=left, right_rpm=right,
                         left_target_rpm=target_left, right_target_rpm=target_right,
                         left_error_rpm=target_left - left if None not in (target_left, left) else None,

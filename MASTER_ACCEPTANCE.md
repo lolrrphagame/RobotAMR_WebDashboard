@@ -1,6 +1,150 @@
 # PBL4 AMR · Nghiệm thu cấu hình mạng và vận hành offline
 
-## Navigation liên tục
+## Đường Navigation hiện hành
+
+**Trước lượt bỏ timeout dư thừa**
+
+```text
+Nav2 → gate Laptop kiểm song song odom, TF, AMCL, scan và footprint
+     → DDS TwistStamped → Pi nhận zero để mở lại phiên → UART → ESP32
+```
+
+**Sau lượt bỏ timeout dư thừa**
+
+```text
+Nav2 quản lý pose, costmap, va chạm, controller và recovery
+     → gate Laptop giữ quyền điều khiển và Goal, chặn scan LiDAR không dùng được
+     → DDS TwistStamped → Pi kiểm writer, tuổi lệnh, encoder và STOP → UART → ESP32
+```
+
+Gate đã bỏ các hạn riêng cho `/odom`, `odom → base_link`, TF AMCL,
+footprint local/global và khoảng trống lệnh controller. Feasible RPP dùng
+pose mà Nav2 thực sự đưa vào lượt tính lệnh. Plugin từ chối pose encoder
+đã cũ trong cache TF, dùng `transform_tolerance` 0,30 s và cùng biên đồng
+hồ 20 ms. Mất riêng bản tin `/odom` vẫn cho phép chạy khi pose encoder qua
+TF còn mới và Nav2 vẫn có lệnh hợp lệ. Chỉ dùng TF chain ở gate để xác nhận
+Initial Pose khi nhận nhiệm vụ. [Mã lấy pose của costmap Humble](https://github.com/ros-navigation/navigation2/blob/humble/nav2_costmap_2d/src/costmap_2d_ros.cpp#L594), [Xử lý lớp costmap trong controller Humble](https://github.com/ros-navigation/navigation2/blob/humble/nav2_controller/src/controller_server.cpp#L368).
+
+LiDAR vẫn được kiểm tra theo thời điểm quét và nội dung bản tin tại Laptop.
+Humble `ObservationBuffer` đánh dấu current theo lúc buffer nhận dữ liệu,
+nên một mẫu tới muộn với timestamp cũ có thể làm costmap trông như mới.
+Scan hỏng hoặc quá tuổi làm gate phát zero và giữ Goal. Khi phục hồi sau
+một lần cắt chuyển động, gate chờ verified STOP, một lượt cập nhật local
+costmap và lệnh Nav2 mới. Footprint chỉ dùng làm mốc cập nhật khi phục hồi.
+[Mã ObservationBuffer Humble](https://github.com/ros-navigation/navigation2/blob/humble/nav2_costmap_2d/src/observation_buffer.cpp#L154).
+
+Pi đã bỏ điều kiện phải nhận một mẫu zero mới để mở phiên. Sau khi STOP đã
+được xác minh, bridge chỉ cho chạy bằng lệnh mới hơn mốc STOP và mốc nhận
+DDS writer. Watchdog 230 ms, giới hạn RPM/gia tốc, kiểm tra encoder, E-stop
+và firmware đi cùng đường này. Việc nhận zero khi rảnh giúp duy trì link và
+zero khi cần STOP vẫn có hiệu lực. Khe hở lệnh với cùng writer và vẫn có
+trạng thái Pi hợp lệ do watchdog xử lý. Mất giám sát trạng thái Pi, đổi
+writer, mất lease, STOP, E-stop và lỗi phần cứng thuộc luồng xác nhận.
+
+Đường mặc định giữ nhiệm vụ xuyên suốt các lần chờ và thử lại của Nav2.
+Thời hạn lệnh không kết thúc Goal. Thời gian thực hiện Goal và thời gian
+giữ nhiệm vụ không có giới hạn tổng. Auto Resume sau lần cắt an toàn vẫn
+cần tiếp điểm E-stop được giám sát, E-stop không latch và xác minh STOP.
+Profile Pi hiện trường chưa có tiếp điểm đó trong ROS.
+
+### Log thật và kiểm thử phục hồi
+
+Log 04:24 ghi joint gap 60,0 ms, DDS 194,5–358,4 ms và executor odometry
+0,3 ms. Gate đổi sang lý do mất supervision rồi Nav2 hủy Goal. Log xác
+nhận gói đến muộn, chưa xác định nguyên nhân ở DDS transport hay Wi-Fi.
+Ở 04:27, gate báo chờ lệnh/STOP cùng một đợt DDS đến muộn. Native sau đó
+ghi thành công waypoint đầu. Chưa xác nhận deadlock kéo dài ở lượt thật.
+Code cũ dùng tuổi lệnh trên Pi để suy ra mất supervision và coi GID
+controller tạm thời rỗng như writer mới. Bản hiện tại phân biệt writer
+thực sự đổi, trạng thái giám sát trễ và watchdog lệnh. Trạng thái
+`navigation_authorized` dựa vào writer và phần cứng; watchdog vẫn kiểm
+từng lệnh. Zero có thể đi xuống trong lúc chưa đủ điều kiện cấp lệnh chạy.
+
+Resume trước đây có thể đã được Web nhận rồi bị xóa ở tick kế tiếp khi
+`safe` tạm thời false. Bản hiện tại giữ yêu cầu cùng nhiệm vụ và lease,
+hiển thị bước còn thiếu, và vô hiệu hóa xác nhận cũ khi có sự kiện an
+toàn mới. Costmap chỉ phải cung cấp mốc cập nhật mới khi hold liên quan
+LiDAR. Khoảng trống riêng bản tin trạng thái hoặc command không cần
+thêm một lần chờ footprint. Lỗi scan quá tuổi với mẫu 1,3444 s vẫn dừng.
+
+Ở 04:03, Feasible RPP cấu hình thành công trước cảnh báo phản hồi
+`/controller_server/change_state` bị timeout. Mock cold start cũng tái
+hiện lỗi phản hồi `get_state`. Launcher mới chờ service trả lời rồi gửi
+`STARTUP` một lần qua Lifecycle Manager chuẩn. Gate thử lại truy vấn
+read-only nếu thiếu phản hồi và chỉ báo sẵn sàng khi cả sáu server Active.
+
+| Mock PTY và Nav2 | Bản `2412ae4` | Lượt sửa |
+| --- | --- | --- |
+| Hoàn thành Goal / mất Goal | 1/1 · 0 | 1/1 · 0 |
+| Thời gian | 146,75 s | 147,37 s |
+| Xác nhận Resume / hủy native / số native attempts | 1 / 1 / 3 | 0 / 0 / 2 |
+| STOPPING / command expired / feedback expired | 11 / 2 / 0 | 10 / 3 / 0 |
+| Đổi dấu vận tốc góc | 44 | 44 |
+| DDS command p50/p95/p99/max (ms) | 0,05 / 0,09 / 0,09 / 0,13 | 0,05 / 0,08 / 0,09 / 0,10 |
+| Command tới UART V p50/p95/p99/max (ms) | 34,63 / 64,49 / 203,58 / 223,53 | 39,78 / 64,86 / 190,50 / 223,20 |
+
+Lượt cuối có thêm mất status 0,6 s và mất thông tin discovery 0,4 s so
+với lượt đối chứng. Cùng native action qua 12/13 gián đoạn. Mất riêng
+`/odom` 393,4 ms và footprint 1,2 s vẫn có lệnh UART. Mất TF encoder
+0,55 s làm robot mock dừng và giữ native action. Nhịp UART Q p95 khoảng
+35,5 ms. Độ trễ Wi-Fi ngoài hiện trường cần đo tiếp khi chạy sàn.
+
+Mười lượt cold start mock đã đạt Active và STOP đứng yên. Tuyến A → B → C
+đã hoàn thành sau năm lần ngắt LiDAR ở B, giữ đúng waypoint và hủy được
+tuyến kế tiếp trong lúc giữ. Đã chạy 10 Goal liên tiếp, thay Goal Web khi
+đang chạy và tạm dừng, E-stop latch, mất giám sát local khi tiến trình
+gate bị treo, STOP của người vận hành và mock thiếu giám sát E-stop.
+
+Kiểm tra thực tế ở chế độ đứng yên ghi 71 scan, 176 joint state và
+175 odometry trong 11 s. RPLIDAR khởi động mode Sensitivity và graph hiện
+đủ các node. Tất cả 175 báo cáo bridge xác minh STOP, hai bánh
+0,0 RPM, firmware disarmed và 179/179 mẫu lệnh Navigation bằng zero.
+Launcher Laptop đã nạp bản đồ `my_home_01` 122 × 247 ô và Feasible RPP.
+HTTPS health trả 200 ở chế độ ROS thật. Pi xác minh STOP lần nữa trước
+khi thoát. Nghiệm thu AMCL và chạy theo Goal trên sàn cần người giám sát.
+
+Để đủ điều kiện tự chạy lại sau một lần cắt an toàn, kiểm tra model và sơ
+đồ E-stop đang dùng trước. Nếu có tiếp điểm phụ xác nhận trạng thái thì
+dùng kênh giám sát fail-safe cách ly. Nếu cụm hiện tại thiếu tiếp điểm,
+cần phần tử an toàn có ngõ phản hồi phù hợp. Xác minh nhấn E-stop, đứt
+dây và mất nguồn đều làm ngõ vào mất trạng thái healthy. Chọn GPIO và
+giao tiếp 3,3 V theo sơ đồ đã kiểm tra trước khi bật `auto_resume`.
+
+### Hồ sơ tốc độ Web
+
+| Mode | Vận tốc thẳng hỗ trợ | Vận tốc xoay hỗ trợ | Mặc định |
+| --- | --- | --- | --- |
+| Manual | 0,045 và 0,050 m/s | 0,20 và 0,25 rad/s | 0,045 m/s · 0,25 rad/s |
+| Navigation | 0,045 và 0,050 m/s | 0,20 và 0,25 rad/s | 0,050 m/s · 0,25 rad/s |
+
+Bridge báo danh sách preset qua trạng thái runtime. Manual chỉ chấp nhận
+giữ tiến/lùi hoặc xoay. Nav2 áp dụng hai tham số atomic và Dashboard đọc
+lại trước khi lưu. Feasible RPP áp giới hạn cong, mức sàn 5,55 RPM và mức
+trần 14 RPM tiến để chừa trim. Ví dụ 0,050 m/s với 0,25 rad/s nếu đưa
+thẳng vào động học sẽ cần 2,74 và 19,21 RPM. Feasible RPP hạ thành phần
+góc rồi kiểm tra va chạm cho lệnh sau giới hạn. Bridge vẫn giữ trần
+15 RPM và ramp 15 RPM/s. Dashboard hiện riêng cấu hình đã xác nhận, lệnh
+yêu cầu, lệnh sau giới hạn, odometry, RPM mục tiêu và RPM đo qua encoder.
+
+Web đã Apply hai cặp tốc độ Navigation vào Nav2 thật trong giàn PTY, đọc
+lại tham số, quan sát lệnh tiến và xoay, hoàn tất hai Goal và kiểm tra mọi
+lệnh UART đều dưới hoặc bằng 15 RPM. Ca test cũng xác minh Apply bị từ
+chối khi giữ Goal và Restore Defaults được đọc lại. Manual Web kiểm tra
+mức tiến và xoay qua lệnh RPM gửi bridge, giữ liên tục 31,47 s, nhả nút,
+mất kết nối và vật cản. Lưu và áp dụng lại hồ sơ lúc verified STOP được
+kiểm tra riêng. Thay đổi tốc độ khi robot thật chạy cần nghiệm thu trên sàn.
+
+### Rollback lượt này
+
+Dừng ba Terminal sau verified STOP. Trên Pi chuyển symlink
+`~/amr_uart_navigation` về `~/amr_uart_navigation-2412ae4` bằng lệnh
+đổi tên nguyên tử trong mục rollback dưới đây. Trên Laptop chuyển cả ba
+checkout về nhánh `backup/navigation-before-timeout-override` rồi build
+lại my_amr và Dashboard. Ba commit gốc lần lượt là ESP32_AMR `2412ae4`,
+my_amr `cf1be1b`, Dashboard `874c38f`. Map, Home và dữ liệu tài khoản
+vẫn thuộc các đường dẫn cũ.
+
+## Navigation liên tục · nghiệm thu lượt trước
 
 ### Audit và đối chiếu Josh Newans
 

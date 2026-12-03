@@ -161,6 +161,7 @@ vị trí và hướng robot, kiểm tra scan khớp map, rồi chờ **READY**.
   feedback hoặc lập đường lại. Đường trước đó được vẽ nét đứt.
 - **Paused – operator confirmation required** giữ nhiệm vụ khi cần xác nhận.
   Sau khi xử lý nguyên nhân và thấy STOP đã xác minh, nhấn **Resume mission**.
+  **Resume queued** cho biết đã nhận xác nhận và hiển thị điều kiện còn thiếu.
   Phục hồi tự động sau một lần phải cắt chuyển động cần Pi có tiếp điểm
   E-stop được giám sát và `auto_resume` được cấu hình.
 - **Waiting for safe path** cho biết Nav2 chưa tìm được đường tiếp tục.
@@ -174,8 +175,18 @@ vị trí và hướng robot, kiểm tra scan khớp map, rồi chờ **READY**.
   cần giữ dữ liệu của phiên.
 
 Khi kiểm tra phần mềm với robot đứng yên, thêm `stationary_only:=true` vào cả
-Terminal 1 và Terminal 2. Các lệnh vận hành và cách [rollback Navigation](MASTER_ACCEPTANCE.md#vận-hành-giao-diện-và-rollback)
-dùng các checkout và overlay hiện có.
+Terminal 1 và Terminal 2. [Kiểm tra và rollback Navigation](MASTER_ACCEPTANCE.md#đường-navigation-hiện-hành).
+
+### Tốc độ Web
+
+Trong **Settings → Motion Control & Speed Limits**, Operator chỉnh tốc độ
+tiến và xoay của mode đang chạy khi verified STOP, không giữ Manual và
+không có tác vụ đang hoạt động. Chọn **Apply speeds** và kiểm tra dòng
+**Confirmed**. Navigation đọc lại cả hai tham số Nav2. **Restore defaults**
+đặt Manual về 0,045 m/s và 0,25 rad/s, hoặc Navigation về 0,050 m/s và
+0,25 rad/s. Các mức runtime hỗ trợ là 0,045/0,050 m/s và 0,20/0,25 rad/s.
+Dashboard lưu cấu hình đã xác nhận trong `ros-speeds.json` cạnh file
+`ROBOT_CONFIG_PATH` và áp dụng lại sau restart khi đủ điều kiện.
 
 ## RViz/Keyboard dự phòng và kiểm tra DDS
 

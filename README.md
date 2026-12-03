@@ -49,9 +49,10 @@ for an explicit **Resume mission**. **Cancel mission** ends it.
 Mapping mode shows the changing SLAM occupancy grid and uses the same
 manual controls for W/A/S/D and pointer holds. Physical Manual motion is
 disabled by default pending hardware acceptance. In a qualified exclusive
-Web Manual launch, Settings applies and displays the 0.045 or 0.050 m/s
-manual cap at verified STOP. The Navigation cap uses the existing Nav2
-parameter interface. Settings lists saved maps. Use the Laptop terminal
+Web launch, **Motion Control & Speed Limits** offers 0.045 or 0.050 m/s
+and 0.20 or 0.25 rad/s for the active mode. The Dashboard saves confirmed
+values locally. Navigation reads back both parameters from Nav2 before
+confirming. Settings lists saved maps. Use the Laptop terminal
 to save a map and select the map on the next launch. See the
 [AMR bringup quick start](https://github.com/lolrrphagame/my_amr/blob/phase6f1-bringup/QUICK_START.md)
 for Mapping, Keyboard, Navigation and rollback commands.
@@ -61,12 +62,12 @@ the same private HTTPS configuration, or `./start-dashboard.sh` for
 loopback development. Stop the active launcher before selecting the
 other mode. Loss of a WebSocket, backend process or control lease stops
 drive admission. An authorized operator can take up the paused task once the
-gate reports verified STOP and fresh feedback. Automatic recovery requires a
-monitored E-stop input on the Pi and a validated Nav2 path. During current
-hardware operation, wait for **Paused – operator confirmation required** after a hold and
-confirm **Resume mission** once the stop cause has been resolved. The CSV
+gate reports verified STOP and safe inputs. Automatic recovery after a safety
+cut requires a monitored E-stop input on the Pi. **Resume mission** queues
+confirmation for the current task and displays any condition still blocking
+motion. The CSV
 export records active Goal, map/odometry pose, native action and pause reason
-alongside wheel and body velocity. See [Navigation acceptance and rollback](MASTER_ACCEPTANCE.md#navigation-liên-tục)
+alongside configured speed and measured wheel and body velocity. See [Navigation acceptance and rollback](MASTER_ACCEPTANCE.md#đường-navigation-hiện-hành)
 for the three deployment revisions and stationary checks.
 
 
