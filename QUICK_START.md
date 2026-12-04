@@ -161,6 +161,13 @@ vị trí và hướng robot, kiểm tra scan khớp map, rồi chờ **READY**.
   feedback hoặc lập đường lại. Robot tự tiếp tục khi đã xác minh STOP,
   dữ liệu hợp lệ và vẫn cùng phiên Pi, ESP32 và nguồn điều khiển.
   Đường trước đó được vẽ nét đứt.
+- Khi một Goal native đang thực thi, status Bridge đến Laptop trễ không tự
+  tạo STOP nếu writer, phiên bridge và firmware boot ID đã được xác minh.
+  Pi/ESP32 tiếp tục kiểm command 230 ms, watchdog, encoder và lỗi cục bộ.
+  Goal mới hoặc tiếp tục sau hold vẫn cần status hiện tại trong biên 3,5 s;
+  session mới hoặc fault thật vẫn cần xử lý/xác nhận theo trạng thái an toàn.
+  Xem `bridge_status_age_ms`, `loop_interval_ms` và `loop_duration_ms` trong
+  Diagnostics → Motion Analysis để đối chiếu telemetry ngoài robot.
 - **Paused – operator confirmation required** giữ nhiệm vụ khi cần xác nhận.
   Sau khi xử lý nguyên nhân và thấy STOP đã xác minh, nhấn **Resume mission**.
   **Resume queued** cho biết đã nhận xác nhận và hiển thị điều kiện còn thiếu.

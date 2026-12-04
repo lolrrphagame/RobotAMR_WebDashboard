@@ -345,6 +345,7 @@ class RosMonitor:
                 self.sample_at = time.monotonic()
                 self.sample = dict(
                     state=state, timestamp=timestamp if has_telemetry else None, ready=ready,
+                    bridge_status_age_ms=status.get('bridge_status_age_ms'),
                     reason=(recent_fault or {}).get('reason') or task.get('reason') or status.get(
                         'reason', 'No verified drive readiness'),
                     pose=map_pose, odometry=odom_pose, drive_report_at=self.drive_report_at,
@@ -399,6 +400,9 @@ class RosMonitor:
                         uart_query_ms=drive.get('uart_query_ms'), joint_gap_ms=drive.get('joint_gap_ms'),
                         uart_velocity_ms=drive.get('uart_velocity_ms'), command_dds_ms=drive.get('command_dds_ms'),
                         command_to_uart_ms=drive.get('command_to_uart_ms'),
+                        loop_interval_ms=drive.get('loop_interval_ms'),
+                        loop_duration_ms=drive.get('loop_duration_ms'),
+                        bridge_status_age_ms=status.get('bridge_status_age_ms'),
                         task_result=result.get('status'), task_result_reason=result.get('reason'),
                         task_finished_ns=result.get('finished_ns')))
         node.create_timer(.2, update)

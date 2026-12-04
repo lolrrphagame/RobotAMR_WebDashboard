@@ -1,5 +1,131 @@
 # PBL4 AMR · Nghiệm thu cấu hình mạng và vận hành offline
 
+## Tối ưu status và feedback encoder · 05/12/2026
+
+Phạm vi lượt này là giảm STOP do freshness của telemetry từ Pi. Kiến trúc
+Goal/session tự phục hồi ở lượt trước được giữ nguyên. Mã nguồn xác nhận
+Gate trước đây dùng cùng mốc 230 ms cho command deadman và tuổi
+`/amr_bridge/status`. Reader status dùng `command_qos()` (`BEST_EFFORT`,
+depth 1, lifespan 230 ms); writer dùng `telemetry_qos()` (`RELIABLE` nhưng
+cũng có lifespan 230 ms). Publisher reliable tương thích với reader best
+effort, nhưng reader best effort không bảo đảm nhận mẫu. Lifespan 230 ms
+có thể loại mẫu telemetry cũ trong lúc jitter. `/joint_states` cũng dùng
+`telemetry_qos()` dù encoder là mẫu tích lũy cần ưu tiên giá trị mới nhất.
+
+Log ROS thật xác nhận `/joint_states` đến Laptop có jitter lớn: trong phiên
+07:22 ngày 04/12, DDS p50/p95/p99/max là 432,7/1187,4/1762,3/3034,0 ms;
+phiên 15:39 có max 2144,4 ms. `Pi_publish_ms` và `odom_executor_ms` trong
+phiên 07:22 có p95/max lần lượt 0,8/10,2 ms và 0,4/2,0 ms; `sample_gap`
+p95/max là 120,3/419,7 ms. Đây là phép đo đường
+joint feedback, không phải phép đo trực tiếp status bridge. Log các lần
+`Waiting for Motor Bridge status` không lưu sequence/arrival của status,
+nên hiện chưa chứng minh từng STOP do QoS hoặc status; log `STALL` là lỗi
+firmware thật và vẫn cần xác nhận người vận hành.
+
+### Đường dữ liệu và chính sách cuối
+
+```text
+Nav2 → command Gate → TwistStamped (BEST_EFFORT, 230 ms) → Pi → UART → ESP32
+                         ↑                                  │
+       status riêng (RELIABLE, latest, không expiry) ←──────┤
+       encoder joint (BEST_EFFORT, latest, không expiry) ←──┘
+       Pi/ESP32 watchdog và kiểm tra phiên tiếp tục chặn lệnh cũ
+```
+
+| Luồng | QoS cuối | Freshness và vai trò |
+| --- | --- | --- |
+| Velocity command | `BEST_EFFORT`, depth 1, volatile, lifespan 230 ms | Giữ nguyên timestamp nguồn, writer được cấp quyền, latest-only và watchdog Pi/ESP32. Không nới command deadman. |
+| Motor Bridge status | `RELIABLE`, depth 1, volatile, không lifespan | Latest state gồm fault, firmware boot ID, Pi session nonce, encoder continuity và quyền. Status age riêng 3,5 s chỉ áp dụng cho nhận Goal mới/tiếp tục sau hold. |
+| `/joint_states` | `BEST_EFFORT`, depth 1, volatile, không lifespan | Mẫu encoder tích lũy; bỏ hàng đợi cũ và không tự hết hạn theo command watchdog. Odom chỉ xử lý timestamp tăng và tự rebaseline khi gap vượt 1 s. |
+| `/scan` | Sensor-data profile hiện tại | Nav2 costmap/collision và gate vẫn dừng nếu scan hỏng hoặc quá tuổi. |
+
+Khi native Nav2 Goal đang `EXECUTING`, Gate giữ đường command qua mất status
+chỉ khi action handle, GID của bridge, Pi nonce, ESP32 boot ID và quyền
+Navigation gần nhất vẫn cùng phiên đã xác minh. Không dùng status cũ để
+nhận một session mới. Gate cần status mới trong 3,5 s để admit Goal hoặc tự
+tiếp tục sau hold; mốc này dựa trên max 3,034 s quan sát được ở joint DDS,
+cộng biên khoảng 0,46 s. Nếu trạng thái bị lỗi, Pi/ESP32 từ chối vận tốc
+cục bộ và watchdog dừng; khi status báo fault/session mới, Gate vẫn giữ
+nhiệm vụ nhưng yêu cầu xác nhận với lỗi thật. Command vẫn dừng sau 230 ms
+nếu Nav2 không phát lệnh mới. Không có timestamp nào được làm giả.
+
+Pi dùng vòng serial đồng bộ hiện hữu: đọc lệnh mới nhất, UART `Q`, đọc lại
+lệnh depth 1 trước `V`, rồi publish feedback. Không thêm thread hoặc giao
+dịch UART đồng thời. Bridge hiện xuất `loop_interval_ms` và
+`loop_duration_ms`; Dashboard Motion Analysis lưu cùng `uart_query_ms`,
+`joint_gap_ms`, `command_to_uart_ms` và `bridge_status_age_ms` để lấy
+phân vị trực tiếp sau khi triển khai. Chưa có bằng chứng UART là nút thắt:
+đo trước đây trên robot là 30,4 ms cho `Q`, còn cảnh báo log cho thấy DDS
+chiếm phần lớn trễ ở các gap được ghi.
+
+### So với Josh Newans
+
+Ở commit `da6b40b`, Josh nối Nav2 → Twist Mux → `diff_drive_controller`
+→ ros2_control hardware interface → serial Arduino. `twist_mux.yaml` đặt
+Navigation/joystick 0,5 s, controller manager ở file đó là 30 Hz và Nav2
+controller 20 Hz. `diffdrive_arduino` đọc encoder và ghi motor trực tiếp
+trong hardware `read()`/`write()`; mã tham chiếu không có một Motor Bridge
+status deadline từ xa song song với watchdog command. PBL4 giữ custom
+UART bridge trên Pi và laptop Nav2, nhưng bỏ việc dùng tuổi status telemetry
+như command freshness khi một native Goal cùng session đang chạy. Không
+migrate sang ros2_control và không đổi vận tốc, PI, NavFn hay RPP.
+
+### So sánh kiểm thử cùng kịch bản
+
+Kịch bản `continuous` dài hơn 120 s sẽ chạy trên cùng mock/PTy, cùng một
+Goal, cùng tập mất odom/TF/scan/command và một lần status-only gap 3,1 s.
+Baseline dùng ESP32_AMR `657ac89`; bản tối ưu giữ nguyên bản đó và chỉ thay
+QoS/freshness. Điền bảng sau từ JSON mỗi lượt trước khi chốt nghiệm thu:
+
+| Chỉ số | Baseline `657ac89` | Tối ưu |
+| --- | ---: | ---: |
+| Status-only gap 3,1 s: hold / STOP / lệnh V trong gap | 1 / 1 / 3 | 0 / 0 / 51 |
+| Goal hoàn tất / mất · thời lượng | 1 / 0 · 147,84 s | 1 / 0 · 144,46 s |
+| Manual Resume / native cancel | 0 / 0 | 0 / 0 |
+| `STOPPING` transitions tổng trong tuyến | 9 | 9 |
+| Command watchdog hết hạn | 2 | 2 |
+| Status age p50/p95/p99/max (ms) | Không đo trực tiếp | 28,68 / 50,70 / 1644,42 / 3104,48 |
+| Pi loop interval p50/p95/p99/max (ms) | Không đo trực tiếp | 60,00 / 60,03 / 60,09 / 72,69 |
+| Pi loop duration p50/p95/p99/max (ms) | Không đo trực tiếp | 37,22 / 42,27 / 42,59 / 72,45 |
+| UART Q p50/p95/p99/max (ms) | 35,22 / 35,54 / 35,67 / 35,83 | 35,26 / 35,63 / 35,73 / 35,98 |
+| Command-to-UART V p50/p95/p99/max (ms) | 40,28 / 64,78 / 65,54 / 107,96 | 29,37 / 53,91 / 54,45 / 179,79 |
+
+Status gap riêng không còn làm ngắt chuyển động; tổng STOPPING transitions
+của cả tuyến vẫn là 9 vì các ca command watchdog, TF và LiDAR tiếp tục dừng
+an toàn. Vì vậy lượt mock chứng minh giảm đúng một nguyên nhân đã cô lập,
+không chứng minh mọi lần dừng hoặc chuyển động sàn đã được khắc phục.
+
+Ca blackout status riêng 4,2 s (vượt status admission bound) cũng qua: native
+Nav2 action/session/GID giữ nguyên, Pi tiếp tục nhận lệnh UART mới, không vào
+hold, không STOP và không Resume. Regression mock sau QoS change cũng qua:
+10 native Goals liên tiếp cùng launch; FollowWaypoints A→B→C qua holds LiDAR
+0,2/0,5/1/3/10 s tại B, rồi native Cancel trong LiDAR hold không phát lại
+lệnh sau scan hồi phục. Đây là mock/PTy, không phải chạy sàn. ESP32/Bridge
+unit suite: 138 pass. Backend suite: 308 pass, 1 skip, 1 flaky TLS/WSS
+handshake timeout; chính bài TLS/WSS này pass khi chạy riêng (1 pass). ROS
+package `my_amr` build thành công.
+
+Việc kiểm thử này là mock/PTy, không chứng minh robot chạy sàn mượt. Bài
+nghiệm thu thật cần người giám sát, vận tốc thấp, khu vực trống, kiểm tra
+verified STOP trước/sau, và thu CSV Motion Analysis. Không chạy powered
+Goal trong lượt chỉnh sửa này.
+
+Rollback source trước status QoS: checkout Dashboard, ESP32_AMR và my_amr
+đều có nhánh `backup/before-status-qos-20261205`; ESP32_AMR rollback runtime
+về Pi release `657ac89` bằng cách chuyển symlink `~/amr_uart_navigation`
+nguyên tử. Sau khi dừng các launch và xác minh STOP, lệnh Pi cụ thể là:
+
+```bash
+ssh ubuntu@robot1.local
+rollback_dir=$(mktemp -d "$HOME/.amr-nav-rollback.XXXXXX")
+ln -s "$HOME/amr_uart_navigation-657ac89" "$rollback_dir/link"
+mv -Tf "$rollback_dir/link" "$HOME/amr_uart_navigation"
+rmdir "$rollback_dir"
+```
+
+Khôi phục source Laptop bằng các nhánh backup đã nêu rồi build lại
+`my_amr`. Không cần thay firmware; lượt này không sửa firmware.
+
 ## Tự tiếp tục trên robot dùng công tắc nguồn tổng
 
 Phần cứng PBL4 dùng một công tắc tổng cắt cả động cơ, Pi và ESP32. Bản
