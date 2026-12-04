@@ -1,6 +1,83 @@
 # PBL4 AMR · Nghiệm thu cấu hình mạng và vận hành offline
 
-## Đường Navigation hiện hành
+## Tự tiếp tục trên robot dùng công tắc nguồn tổng
+
+Phần cứng PBL4 dùng một công tắc tổng cắt cả động cơ, Pi và ESP32. Bản
+trước yêu cầu tín hiệu E-stop phụ mà robot này không có. Log Pi lúc
+07:26:24 ngày 04/12 ghi `NAVIGATION_COMMAND_EXPIRED`. Khoảng 13 ms sau,
+Laptop ghi chờ Motor Bridge status. Log không đủ để kết luận từng gói
+DDS trễ ở đâu. Code cũ chuyển hold tạm thời thành yêu cầu Resume do
+`automatic_enabled` phụ thuộc vào tiếp điểm E-stop.
+
+```text
+Nav2 → gate giữ Goal và quyền Operator → DDS TwistStamped → Pi → UART → ESP32
+       Gate xác minh cùng GID, phiên bridge và boot ID firmware
+       Pi chỉ chạy lệnh khác zero gửi tới phiên bridge hiện tại
+```
+
+Pi sinh mã phiên mới mỗi khi tiến trình bridge khởi động. ESP32 cung cấp
+boot ID qua UART và bridge latch lỗi nếu ID thay đổi hoặc encoder mất
+tính liên tục. Gate so sánh hai thông tin này cùng writer DDS. Lệnh
+khác zero được gắn mã phiên để Pi mới từ chối cả lệnh còn mới gửi cho Pi
+cũ trong lúc Laptop chưa thấy việc khởi động lại. Các mẫu zero vẫn
+dùng ngay để dừng. Cơ chế này dùng chung status và topic vận tốc hiện
+có. Watchdog, timestamp nguồn và kiểm tra va chạm giữ nguyên.
+
+Hết watchdog, mất scan hoặc mất DDS tạm thời chỉ giữ nhiệm vụ. Gate
+chờ trạng thái Pi mới, xác minh phiên, STOP và điều kiện Navigation
+trước khi tiếp tục bằng lệnh mới. Nếu Nav2 đã thất bại, gate thử lại
+cùng nhiệm vụ hoặc phần waypoint còn lại. Đổi writer thật, mất quyền,
+restart, lỗi phần cứng, STOP của người vận hành và trạng thái phiên
+không thể xác minh chặn chuyển động. Gián đoạn discovery đơn lẻ chưa
+xác minh được phiên thì robot đứng yên cho tới khi có bằng chứng.
+Tiếp điểm E-stop trên cấu hình khác vẫn được giám sát và latch lỗi.
+
+Ca bridge tạm thời không cấp quyền tái hiện native đang phát vận tốc
+trong lúc gate phát zero và Pi xác minh STOP. Trạng thái cấp quyền Pi
+độc lập với việc đã nhận lệnh khác zero. Khi dữ liệu hợp lệ trở lại và
+phiên giữ nguyên, gate tự tiếp tục. Bằng chứng ghi nhận lỗi chính là
+điều kiện xác nhận cũ, chưa ghi nhận vòng chờ lẫn nhau còn tồn tại.
+
+### Nghiệm thu có người giám sát
+
+Khởi động ba Terminal theo Quick Start, đặt Initial Pose và xác nhận
+scan khớp map. Chạy một Goal ngắn ở khu vực trống. Theo dõi trạng thái
+Recovering, giữ nguyên Goal và tự trở lại Running sau gián đoạn
+thông thường. Thử Request STOP và Cancel dưới giám sát. Kiểm tra bật
+lại công tắc nguồn tổng khi robot đã đứng yên, khởi động lại Terminal
+Pi và xác minh nhiệm vụ cũ chờ xác nhận. Giữ robot đứng yên nếu định
+vị hoặc trạng thái phần cứng chưa xác minh được.
+
+### Kết quả kiểm thử
+
+- Profile chính báo `estop_monitored=False`. Goal dài 147,53 giây đã
+  hoàn thành qua 13 lần gây gián đoạn. Giữ cùng native action 12 lần.
+  Có ba lần watchdog hết hạn, 0 lần Resume, 0 Goal mất và 0 lần gate
+  hủy native action. UART V p50/p95/p99/max là
+  35,77/60,75/63,09/187,70 ms trong PTY mock.
+- Đã chạy 10 Goal liên tiếp, tuyến A → B → C với gián đoạn tại B,
+  Cancel, thay Goal Web và kiểm tra yêu cầu Go Home ở trình duyệt.
+- Mô phỏng cắt nguồn bằng cách dừng bridge đột ngột và thay phiên ESP32,
+  khởi động lại Pi/bridge với
+  boot ESP32 cũ, và khởi động lại supervisor. Các ca giữ đầu ra ở
+  zero trong khoảng kiểm tra trước khi có quyền mới. Firmware đổi
+  boot ID giữa hai lượt đọc UART sẽ latch lỗi kể cả giữ cùng GID.
+  Cấu hình E-stop tùy chọn được kiểm tra riêng và vẫn latch khi nhấn.
+- Trên robot thật ở chế độ đứng yên, thu được 65 scan, 134 joint state,
+  133 odometry và 182/182 lệnh Navigation bằng zero. Pi xác nhận hai
+  bánh 0 RPM, firmware disarmed và verified STOP, kể cả khi tắt stack.
+  Nghiệm thu chuyển động tự động trên sàn vẫn cần người giám sát.
+
+### Rollback phiên nguồn tổng
+
+Dừng các tiến trình sau khi xác minh STOP. Trỏ lại symlink Pi
+`~/amr_uart_navigation` tới `~/amr_uart_navigation-2747483` bằng
+phương pháp đổi tên nguyên tử bên dưới. Chuyển cả ba checkout Laptop
+về `backup/before-session-recovery` và build lại overlay my_amr.
+Hai đầu DDS cần chạy cùng một phiên bản. Bản đồ và cấu hình Web đã lưu
+giữ tại đường dẫn hiện tại.
+
+## Đường Navigation trước lượt nhận diện phiên robot
 
 **Trước lượt bỏ timeout dư thừa**
 

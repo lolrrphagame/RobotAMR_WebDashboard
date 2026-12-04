@@ -158,12 +158,16 @@ vị trí và hướng robot, kiểm tra scan khớp map, rồi chờ **READY**.
 **Destination**, **Heading** và chạy một Goal ngắn có người giám sát.
 
 - **Recovering – mission retained** giữ Goal và tiến độ trong lúc Nav2 chờ
-  feedback hoặc lập đường lại. Đường trước đó được vẽ nét đứt.
+  feedback hoặc lập đường lại. Robot tự tiếp tục khi đã xác minh STOP,
+  dữ liệu hợp lệ và vẫn cùng phiên Pi, ESP32 và nguồn điều khiển.
+  Đường trước đó được vẽ nét đứt.
 - **Paused – operator confirmation required** giữ nhiệm vụ khi cần xác nhận.
   Sau khi xử lý nguyên nhân và thấy STOP đã xác minh, nhấn **Resume mission**.
   **Resume queued** cho biết đã nhận xác nhận và hiển thị điều kiện còn thiếu.
-  Phục hồi tự động sau một lần phải cắt chuyển động cần Pi có tiếp điểm
-  E-stop được giám sát và `auto_resume` được cấu hình.
+  Sau khi bật lại công tắc nguồn tổng hoặc khởi động lại bridge, kiểm
+  tra ROS, scan, Initial Pose và STOP trước khi xác nhận. Công tắc
+  tổng tắt nguồn động cơ, Pi và ESP32. Nếu khởi động lại tiến trình quản lý
+  nhiệm vụ trên Laptop, gửi lại Goal.
 - **Waiting for safe path** cho biết Nav2 chưa tìm được đường tiếp tục.
 - **Request STOP** giữ nhiệm vụ ở trạng thái tạm dừng. **Cancel mission** kết
   thúc nhiệm vụ. **Replace goal**, **Run route** hoặc **Go Home** gửi đích mới
@@ -175,7 +179,7 @@ vị trí và hướng robot, kiểm tra scan khớp map, rồi chờ **READY**.
   cần giữ dữ liệu của phiên.
 
 Khi kiểm tra phần mềm với robot đứng yên, thêm `stationary_only:=true` vào cả
-Terminal 1 và Terminal 2. [Kiểm tra và rollback Navigation](MASTER_ACCEPTANCE.md#đường-navigation-hiện-hành).
+Terminal 1 và Terminal 2. [Kiểm tra và rollback Navigation](MASTER_ACCEPTANCE.md#tự-tiếp-tục-trên-robot-dùng-công-tắc-nguồn-tổng).
 
 ### Tốc độ Web
 

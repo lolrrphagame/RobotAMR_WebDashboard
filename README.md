@@ -62,12 +62,14 @@ the same private HTTPS configuration, or `./start-dashboard.sh` for
 loopback development. Stop the active launcher before selecting the
 other mode. Loss of a WebSocket, backend process or control lease stops
 drive admission. An authorized operator can take up the paused task once the
-gate reports verified STOP and safe inputs. Automatic recovery after a safety
-cut requires a monitored E-stop input on the Pi. **Resume mission** queues
+gate reports verified STOP and safe inputs. Ordinary feedback and command
+interruptions recover on the same verified Pi and firmware session.
+The robot has a master power switch that powers down both controllers.
+A restart or an operator STOP requires explicit authorization. **Resume mission** queues
 confirmation for the current task and displays any condition still blocking
 motion. The CSV
 export records active Goal, map/odometry pose, native action and pause reason
-alongside configured speed and measured wheel and body velocity. See [Navigation acceptance and rollback](MASTER_ACCEPTANCE.md#đường-navigation-hiện-hành)
+alongside configured speed and measured wheel and body velocity. See [Navigation acceptance and rollback](MASTER_ACCEPTANCE.md#tự-tiếp-tục-trên-robot-dùng-công-tắc-nguồn-tổng)
 for the three deployment revisions and stationary checks.
 
 
