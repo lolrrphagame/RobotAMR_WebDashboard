@@ -55,6 +55,10 @@ vị hoặc trạng thái phần cứng chưa xác minh được.
   Có ba lần watchdog hết hạn, 0 lần Resume, 0 Goal mất và 0 lần gate
   hủy native action. UART V p50/p95/p99/max là
   35,77/60,75/63,09/187,70 ms trong PTY mock.
+- Lượt lặp 147,54 giây giữ gián đoạn lệnh cho tới khi Pi báo
+  `NAVIGATION_COMMAND_EXPIRED` và verified STOP. Native action vẫn
+  executing. Khi mở lại luồng lệnh, Goal hoàn thành với 0 lần Resume,
+  0 Goal mất và 0 lần hủy native action.
 - Đã chạy 10 Goal liên tiếp, tuyến A → B → C với gián đoạn tại B,
   Cancel, thay Goal Web và kiểm tra yêu cầu Go Home ở trình duyệt.
 - Mô phỏng cắt nguồn bằng cách dừng bridge đột ngột và thay phiên ESP32,
