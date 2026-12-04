@@ -105,6 +105,14 @@ unit suite: 138 pass. Backend suite: 308 pass, 1 skip, 1 flaky TLS/WSS
 handshake timeout; chính bài TLS/WSS này pass khi chạy riêng (1 pass). ROS
 package `my_amr` build thành công.
 
+Pi đã chạy release `~/amr_uart_navigation-3698f53` (symlink
+`~/amr_uart_navigation`), checksum bốn script khớp laptop và remote
+`py_compile` qua. Stationary-only thật trong 10 s nhận 164 status, 164 joint
+states, 73 scan và 165 lệnh Navigation; cả 165 lệnh bằng zero, requested và
+limited RPM đều `[0, 0]`, bridge `READ_ONLY`. Sau đó Laptop dừng trước Pi;
+Pi xác nhận `Final STOP and stationary feedback verified`. Không có powered
+Goal và không chạy Dashboard service trong lượt triển khai này.
+
 Việc kiểm thử này là mock/PTy, không chứng minh robot chạy sàn mượt. Bài
 nghiệm thu thật cần người giám sát, vận tốc thấp, khu vực trống, kiểm tra
 verified STOP trước/sau, và thu CSV Motion Analysis. Không chạy powered
