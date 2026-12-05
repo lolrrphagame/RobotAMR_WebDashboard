@@ -2,7 +2,7 @@
   "phase": "7A.6",
   "local_acceptance": "PASS_WITH_RECORDED_TRANSIENT_PTY_TIMEOUT",
   "physical_acceptance": "NOT_PERFORMED",
-  "published": false,
+  "published": true,
   "repositories": [
     {
       "name": "ESP32_AMR",
@@ -22,12 +22,14 @@
       "name": "RobotAMR_WebDashboard",
       "url": "https://github.com/lolrrphagame/RobotAMR_WebDashboard",
       "branch": "main",
-      "commit": "SELF_HASH_RECORDED_IN_FINAL_METADATA_COMMIT",
-      "push_verified": false,
-      "release_content_commit": "PENDING_DASHBOARD_CONTENT_COMMIT"
+      "commit": "8cbd36500afefca273aaa7f2b1d1b5236c9ee414",
+      "push_verified": true,
+      "release_content_commit": "8cbd36500afefca273aaa7f2b1d1b5236c9ee414",
+      "release_content_commit_push_verified": true,
+      "metadata_followup_commit": "SELF_HASH_OMITTED"
     }
   ],
-  "self_hash_strategy": "The Dashboard release-content commit hash is recorded in the final metadata commit. The final metadata commit cannot contain its own final hash; resolve the branch head with git rev-parse HEAD after checkout and use the post-push ls-remote verification. The final response records that branch-head hash.",
+  "self_hash_strategy": "The Dashboard release-content commit 8cbd36500afefca273aaa7f2b1d1b5236c9ee414 is recorded here and its remote tip was verified. This file is included in a metadata follow-up commit, so that follow-up cannot contain its own final hash. Resolve the final branch head with git rev-parse HEAD and verify it with git ls-remote; the final response records that hash.",
   "release_exclusions": [
     "Raw mock JSONL captures",
     "Large synthetic benchmark sample dump",
