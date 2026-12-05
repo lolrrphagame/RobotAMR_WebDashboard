@@ -1,0 +1,44 @@
+{
+  "phase": "7A.6",
+  "local_acceptance": "PASS_WITH_RECORDED_TRANSIENT_PTY_TIMEOUT",
+  "physical_acceptance": "NOT_PERFORMED",
+  "published": false,
+  "repositories": [
+    {
+      "name": "ESP32_AMR",
+      "url": "https://github.com/lolrrphagame/ESP32_AMR",
+      "branch": "phase6f1-bringup",
+      "commit": "a1428e2b259ae54924786a3e184ba13bd915b4e0",
+      "push_verified": true
+    },
+    {
+      "name": "my_amr",
+      "url": "https://github.com/lolrrphagame/my_amr",
+      "branch": "phase6f1-bringup",
+      "commit": "a254f7f1f65b66a6ddc0ca6b39afc2cb4dc0d673",
+      "push_verified": true
+    },
+    {
+      "name": "RobotAMR_WebDashboard",
+      "url": "https://github.com/lolrrphagame/RobotAMR_WebDashboard",
+      "branch": "main",
+      "commit": "SELF_HASH_RECORDED_IN_FINAL_METADATA_COMMIT",
+      "push_verified": false,
+      "release_content_commit": "PENDING_DASHBOARD_CONTENT_COMMIT"
+    }
+  ],
+  "self_hash_strategy": "The Dashboard release-content commit hash is recorded in the final metadata commit. The final metadata commit cannot contain its own final hash; resolve the branch head with git rev-parse HEAD after checkout and use the post-push ls-remote verification. The final response records that branch-head hash.",
+  "release_exclusions": [
+    "Raw mock JSONL captures",
+    "Large synthetic benchmark sample dump",
+    "Python caches and build outputs",
+    "Unrelated config/nav2_amr_real.yaml.bak"
+  ],
+  "hardware_actions": {
+    "pi_connection": false,
+    "deployment": false,
+    "physical_uart": false,
+    "motor_control": false,
+    "robot_movement": false
+  }
+}

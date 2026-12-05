@@ -1,0 +1,590 @@
+{
+  "generated_at_utc": "2026-12-05T06:22:11.700383+00:00",
+  "input_kind": "fixture/mock",
+  "files": [
+    "local mock capture: acceptance/phase7a2/lidar-hold-mock.jsonl (excluded from release)",
+    "local mock capture: acceptance/phase7a3/pi-bridge-stop.jsonl (excluded from release)"
+  ],
+  "record_count": 144,
+  "malformed_records": [],
+  "duplicate_records_removed": 0,
+  "events": {
+    "scan_sample": 2,
+    "AUTO_RECOVERY": 2,
+    "RECOVERY_STAGE_END": 3,
+    "HOLD_EXIT": 2,
+    "gate_state": 4,
+    "HOLD_ENTER": 1,
+    "WAITING_FOR_SAFE_INPUTS": 1,
+    "WAITING_FOR_MEASURED_STOP": 1,
+    "gate_tick": 1,
+    "gate_nonzero_blocked": 1,
+    "uart_transaction": 66,
+    "encoder_feedback": 44,
+    "uart_stop_verification": 4,
+    "navigation_writer_changed": 1,
+    "measured_stop_verified": 2,
+    "navigation_command_received": 2,
+    "navigation_command_sent": 1,
+    "command_link_interrupted": 1,
+    "stop_begin": 1,
+    "bridge_shutdown_begin": 1,
+    "bridge_fault_latched": 1,
+    "fault_stop_attempt": 1,
+    "bridge_shutdown_complete": 1
+  },
+  "hosts": [
+    "tanloc-Legion-R9000P-ADR10"
+  ],
+  "process_instances": [
+    "2b8041a886f04cbf85e86efc1d1f3dd2",
+    "eebf9cb7a13c4a8aa1c25d2c06389c82"
+  ],
+  "sessions": [
+    "base_link/2ec19ac6174fd016e5f21fe97d6a579b",
+    "base_link/71b4afd22ba9a5213e543284e501718f"
+  ],
+  "session_filter": null,
+  "time_filter": {
+    "since": null,
+    "until": null
+  },
+  "dropped_diagnostic_events_observed": 0,
+  "data_interruptions": {
+    "command_link_interruptions": 1,
+    "lidar_invalid_or_stale_markers": 1,
+    "reported_missing_scan_samples": 0,
+    "encoder_fault_markers": 0,
+    "odometry_dropped_samples": 0
+  },
+  "clock_sync": {
+    "verified_cross_host_samples": 0,
+    "cross_host_one_way_latency": null,
+    "policy": "Unavailable unless explicit verified clock bounds with <=1 ms uncertainty exist."
+  },
+  "metrics": {
+    "scan_publish_interval_ms": {
+      "sample_count": 0,
+      "mean": null,
+      "median": null,
+      "p95": null,
+      "p99": null,
+      "maximum": null,
+      "note": "N/A: no samples"
+    },
+    "scan_callback_interval_ms": {
+      "sample_count": 2,
+      "mean": 374.97056050000003,
+      "median": 374.97056050000003,
+      "p95": 577.58716675,
+      "p99": 595.59753175,
+      "maximum": 600.100123,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "scan_header_age_ms": {
+      "sample_count": 6,
+      "mean": 214.75134549999999,
+      "median": 132.29538100000002,
+      "p95": 447.33346025000003,
+      "p99": 499.34147285000006,
+      "maximum": 512.343476,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "publisher_side_delay_ms": {
+      "sample_count": 2,
+      "mean": 129.3176055,
+      "median": 129.3176055,
+      "p95": 129.34912845,
+      "p99": 129.35193049,
+      "maximum": 129.352631,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "dds_delivery_latency_ms": {
+      "sample_count": 2,
+      "mean": 0.0397755,
+      "median": 0.0397755,
+      "p95": 0.050995349999999995,
+      "p99": 0.05199267,
+      "maximum": 0.052242,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "callback_scheduling_delay_ms": {
+      "sample_count": 3,
+      "mean": 5.935366666666666,
+      "median": 0.243399,
+      "p95": 15.629878199999997,
+      "p99": 16.997565239999997,
+      "maximum": 17.339487,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "callback_execution_duration_ms": {
+      "sample_count": 2,
+      "mean": 0.0142475,
+      "median": 0.0142475,
+      "p95": 0.01638455,
+      "p99": 0.01657451,
+      "maximum": 0.016622,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "navigation_gate_tick_interval_ms": {
+      "sample_count": 4,
+      "mean": 19.730137499999998,
+      "median": 19.982441,
+      "p95": 20.016160749999997,
+      "p99": 20.01958015,
+      "maximum": 20.020435,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "navigation_gate_execution_ms": {
+      "sample_count": 4,
+      "mean": 0.4295095,
+      "median": 0.45474000000000003,
+      "p95": 0.5244350499999999,
+      "p99": 0.5332686099999999,
+      "maximum": 0.535477,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "dds_graph_inspection_ms": {
+      "sample_count": 4,
+      "mean": 0.174535,
+      "median": 0.164443,
+      "p95": 0.2027336,
+      "p99": 0.20772032,
+      "maximum": 0.208967,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "controller_command_interval_ms": {
+      "sample_count": 2,
+      "mean": 37.7297605,
+      "median": 37.7297605,
+      "p95": 49.18654495,
+      "p99": 50.204925790000004,
+      "maximum": 50.459521,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "controller_command_age_ms": {
+      "sample_count": 3,
+      "mean": 19.122265333333335,
+      "median": 20.0,
+      "p95": 20.0,
+      "p99": 20.0,
+      "maximum": 20.0,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "pi_bridge_loop_interval_ms": {
+      "sample_count": 0,
+      "mean": null,
+      "median": null,
+      "p95": null,
+      "p99": null,
+      "maximum": null,
+      "note": "N/A: no samples"
+    },
+    "pi_bridge_loop_duration_ms": {
+      "sample_count": 0,
+      "mean": null,
+      "median": null,
+      "p95": null,
+      "p99": null,
+      "maximum": null,
+      "note": "N/A: no samples"
+    },
+    "command_to_uart_duration_ms": {
+      "sample_count": 1,
+      "mean": 0.0,
+      "median": 0.0,
+      "p95": 0.0,
+      "p99": 0.0,
+      "maximum": 0.0,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "uart_round_trip_ms": {
+      "sample_count": 66,
+      "mean": 11.431380818181818,
+      "median": 0.08489250000000001,
+      "p95": 25.11609,
+      "p99": 25.1332459,
+      "maximum": 25.157942,
+      "note": null
+    },
+    "encoder_feedback_interval_ms": {
+      "sample_count": 43,
+      "mean": 32.48439979069767,
+      "median": 25.249365,
+      "p95": 60.3217146,
+      "p99": 60.34080696,
+      "maximum": 60.346293,
+      "note": null
+    },
+    "odometry_callback_duration_ms": {
+      "sample_count": 0,
+      "mean": null,
+      "median": null,
+      "p95": null,
+      "p99": null,
+      "maximum": null,
+      "note": "N/A: no samples"
+    },
+    "stop_verification_ms": {
+      "sample_count": 1,
+      "mean": 176.755057,
+      "median": 176.755057,
+      "p95": 176.755057,
+      "p99": 176.755057,
+      "maximum": 176.755057,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "hold_duration_ms": {
+      "sample_count": 2,
+      "mean": 320.044376,
+      "median": 320.044376,
+      "p95": 338.032847,
+      "p99": 339.6318222,
+      "maximum": 340.031566,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    },
+    "automatic_recovery_ms": {
+      "sample_count": 1,
+      "mean": 339.973387,
+      "median": 339.973387,
+      "p95": 339.973387,
+      "p99": 339.973387,
+      "maximum": 339.973387,
+      "note": "Percentiles are descriptive only; fewer than 20 samples."
+    }
+  },
+  "stop_count": 2,
+  "stop_episodes": [
+    {
+      "id": "STOP-001",
+      "category": "SAFETY STOP",
+      "start_time": "2026-12-05T03:57:25.532328+00:00",
+      "host": "tanloc-Legion-R9000P-ADR10",
+      "process_instance": "2b8041a886f04cbf85e86efc1d1f3dd2",
+      "session": null,
+      "task_id": "a5c86f28ed4042e0a314b859eac41305",
+      "native_goal_id": "bb34db84466d404e6813b10b990cc8e9",
+      "bridge_session": null,
+      "firmware_boot_id": null,
+      "command_correlation_keys": [
+        "1796443045753977434:010fb711451ba2640000000000004d030000000000000000",
+        "1796443045854895290:010fb711451ba2640000000000004d030000000000000000"
+      ],
+      "trigger": "LiDAR unavailable: usable=True age_ms=512.3",
+      "stop_cause": "LiDAR unavailable: usable=True age_ms=512.3",
+      "immediate_trigger": "LiDAR unavailable: usable=True age_ms=512.3",
+      "first_detection_component": "amr_navigation_velocity",
+      "stop_requested_by": "amr_navigation_velocity",
+      "contributing_factors": [
+        "stale_scan_header",
+        "task_holding"
+      ],
+      "confirmed_root_cause": null,
+      "root_cause_candidate": "LiDAR unavailable: usable=True age_ms=512.3",
+      "recovery_blockers": [
+        "LiDAR unavailable: usable=True age_ms=512.3",
+        "Waiting for measured STOP"
+      ],
+      "goal": "bb34db84466d404e6813b10b990cc8e9",
+      "evidence": [
+        "Gate blocked nonzero command",
+        "HOLD_ENTER"
+      ],
+      "hold_duration_ms": 340.031566,
+      "recovery_duration_ms": 339.973387,
+      "measured_stop_verified": false,
+      "automatic_recovery": true,
+      "recovery_time": "2026-12-05T03:57:25.872298+00:00",
+      "confidence": "medium",
+      "timeline": [
+        {
+          "event": "HOLD_ENTER",
+          "time": "2026-12-05T03:57:25.532328+00:00",
+          "cause": "LiDAR unavailable: usable=True age_ms=512.3",
+          "component": "amr_navigation_velocity",
+          "details": {},
+          "monotonic_ns": 1005499109843,
+          "wall_time_ns": 1796443045532327880
+        },
+        {
+          "event": "WAITING_FOR_SAFE_INPUTS",
+          "time": "2026-12-05T03:57:25.532379+00:00",
+          "cause": "LiDAR unavailable: usable=True age_ms=512.3",
+          "component": "amr_navigation_velocity",
+          "details": {},
+          "monotonic_ns": 1005499152586,
+          "wall_time_ns": 1796443045532378934
+        },
+        {
+          "event": "gate_state",
+          "time": "2026-12-05T03:57:25.532604+00:00",
+          "cause": "LiDAR unavailable: usable=True age_ms=512.3",
+          "component": "amr_navigation_velocity",
+          "details": {
+            "scan_header_age_ms": 512.343476,
+            "tick_interval_ms": 18.935233,
+            "tick_duration_ms": 0.535477,
+            "graph_inspection_ms": 0.208967,
+            "decision": "BLOCK",
+            "causes": [
+              "stale_scan_header",
+              "task_holding"
+            ],
+            "output": "gate_zero"
+          },
+          "monotonic_ns": 1005499378176,
+          "wall_time_ns": 1796443045532603336
+        },
+        {
+          "event": "RECOVERY_STAGE_END",
+          "time": "2026-12-05T03:57:25.752252+00:00",
+          "cause": "INSUFFICIENT_EVIDENCE",
+          "component": "amr_navigation_velocity",
+          "details": {
+            "stage": "WAITING_FOR_SAFE_INPUTS",
+            "duration_ms": 219.870963
+          },
+          "monotonic_ns": 1005719028299,
+          "wall_time_ns": 1796443045752252272
+        },
+        {
+          "event": "WAITING_FOR_MEASURED_STOP",
+          "time": "2026-12-05T03:57:25.752274+00:00",
+          "cause": "Waiting for measured STOP",
+          "component": "amr_navigation_velocity",
+          "details": {},
+          "monotonic_ns": 1005719046109,
+          "wall_time_ns": 1796443045752273643
+        },
+        {
+          "event": "gate_state",
+          "time": "2026-12-05T03:57:25.752311+00:00",
+          "cause": "LiDAR unavailable: usable=True age_ms=712.3",
+          "component": "amr_navigation_velocity",
+          "details": {
+            "scan_header_age_ms": 132.298349,
+            "tick_interval_ms": 19.99194,
+            "tick_duration_ms": 0.273081,
+            "graph_inspection_ms": 0.160287,
+            "decision": "BLOCK",
+            "causes": [
+              "task_holding"
+            ],
+            "output": "none"
+          },
+          "monotonic_ns": 1005719082915,
+          "wall_time_ns": 1796443045752311637
+        },
+        {
+          "event": "gate_nonzero_blocked",
+          "time": "2026-12-05T03:57:25.772530+00:00",
+          "cause": "LiDAR unavailable: usable=True age_ms=712.3",
+          "component": "amr_navigation_velocity",
+          "details": {
+            "scan_header_age_ms": 152.297412,
+            "tick_interval_ms": 19.999063,
+            "tick_duration_ms": 0.492734,
+            "graph_inspection_ms": 0.178097,
+            "decision": "BLOCK",
+            "causes": [
+              "task_holding"
+            ],
+            "output": "gate_zero",
+            "controller_command_age_ms": 18.29646,
+            "controller_command_interval_ms": 242.492796,
+            "controller_source_timestamp_ns": 1796443045753977434,
+            "controller_publisher_gid": "010fb711451ba2640000000000004d030000000000000000",
+            "controller_linear": 0.05,
+            "controller_angular": 0.008293251125584251
+          },
+          "monotonic_ns": 1005739307567,
+          "wall_time_ns": 1796443045772530353
+        },
+        {
+          "event": "AUTO_RECOVERY",
+          "time": "2026-12-05T03:57:25.872298+00:00",
+          "cause": "Recovery conditions met",
+          "component": "amr_navigation_velocity",
+          "details": {},
+          "monotonic_ns": 1005839083230,
+          "wall_time_ns": 1796443045872297705
+        },
+        {
+          "event": "RECOVERY_STAGE_END",
+          "time": "2026-12-05T03:57:25.872337+00:00",
+          "cause": "INSUFFICIENT_EVIDENCE",
+          "component": "amr_navigation_velocity",
+          "details": {
+            "stage": "WAITING_FOR_MEASURED_STOP",
+            "duration_ms": 120.085802
+          },
+          "monotonic_ns": 1005839112913,
+          "wall_time_ns": 1796443045872336886
+        },
+        {
+          "event": "HOLD_EXIT",
+          "time": "2026-12-05T03:57:25.872354+00:00",
+          "cause": "automatic",
+          "component": "amr_navigation_velocity",
+          "details": {
+            "outcome": "automatic"
+          },
+          "monotonic_ns": 1005839125974,
+          "wall_time_ns": 1796443045872353508
+        },
+        {
+          "event": "gate_state",
+          "time": "2026-12-05T03:57:25.872506+00:00",
+          "cause": "Navigation ready",
+          "component": "amr_navigation_velocity",
+          "details": {
+            "scan_header_age_ms": 252.303413,
+            "tick_interval_ms": 20.020435,
+            "tick_duration_ms": 0.461864,
+            "graph_inspection_ms": 0.167411,
+            "decision": "ALLOW",
+            "causes": [],
+            "output": "none",
+            "controller_command_age_ms": 17.366796,
+            "controller_command_interval_ms": 50.459521,
+            "controller_source_timestamp_ns": 1796443045854895290,
+            "controller_publisher_gid": "010fb711451ba2640000000000004d030000000000000000",
+            "controller_linear": 0.05,
+            "controller_angular": 0.008293251125584251
+          },
+          "monotonic_ns": 1005839279137,
+          "wall_time_ns": 1796443045872505484
+        }
+      ]
+    },
+    {
+      "id": "STOP-002",
+      "category": "SAFETY STOP",
+      "start_time": "2026-12-05T06:04:48.342951+00:00",
+      "host": "tanloc-Legion-R9000P-ADR10",
+      "process_instance": "eebf9cb7a13c4a8aa1c25d2c06389c82",
+      "session": "base_link/71b4afd22ba9a5213e543284e501718f",
+      "task_id": null,
+      "native_goal_id": null,
+      "bridge_session": "base_link/71b4afd22ba9a5213e543284e501718f",
+      "firmware_boot_id": "aaccee01",
+      "command_correlation_keys": [
+        "1700000002395000000:6f776e6572",
+        "1700000002420000000:6f776e6572"
+      ],
+      "trigger": "NAVIGATION_COMMAND_EXPIRED",
+      "stop_cause": "NAVIGATION_COMMAND_EXPIRED",
+      "immediate_trigger": "NAVIGATION_COMMAND_EXPIRED",
+      "first_detection_component": "amr_navigation_bridge",
+      "stop_requested_by": "amr_navigation_bridge",
+      "contributing_factors": [
+        "NAVIGATION_COMMAND_EXPIRED"
+      ],
+      "confirmed_root_cause": null,
+      "root_cause_candidate": "NAVIGATION_COMMAND_EXPIRED",
+      "recovery_blockers": [],
+      "goal": "N/A",
+      "evidence": [
+        "bridge stop_begin",
+        "command_link_interrupted",
+        "preceding NORMAL_ZERO command",
+        "preceding nonzero command accepted",
+        "measured_stop_verified"
+      ],
+      "hold_duration_ms": null,
+      "recovery_duration_ms": null,
+      "measured_stop_verified": true,
+      "automatic_recovery": false,
+      "recovery_time": null,
+      "confidence": "high",
+      "timeline": [
+        {
+          "event": "navigation_command_received",
+          "time": "2026-12-05T06:04:48.292316+00:00",
+          "cause": "NORMAL_ZERO",
+          "component": "amr_navigation_bridge",
+          "details": {
+            "command_age_ms": 20.0,
+            "command_type": "zero"
+          },
+          "monotonic_ns": 3074258910696,
+          "wall_time_ns": 1796450688292315684
+        },
+        {
+          "event": "navigation_command_received",
+          "time": "2026-12-05T06:04:48.292352+00:00",
+          "cause": "COMMAND_ACCEPTED",
+          "component": "amr_navigation_bridge",
+          "details": {
+            "command_age_ms": 20.0,
+            "command_type": "nonzero"
+          },
+          "monotonic_ns": 3074258947503,
+          "wall_time_ns": 1796450688292352491
+        },
+        {
+          "event": "command_link_interrupted",
+          "time": "2026-12-05T06:04:48.342932+00:00",
+          "cause": "NAVIGATION_COMMAND_EXPIRED",
+          "component": "amr_navigation_bridge",
+          "details": {
+            "command_age_ms": 260.0000000000002
+          },
+          "monotonic_ns": 3074309526971,
+          "wall_time_ns": 1796450688342931959
+        },
+        {
+          "event": "stop_begin",
+          "time": "2026-12-05T06:04:48.342951+00:00",
+          "cause": "NAVIGATION_COMMAND_EXPIRED",
+          "component": "amr_navigation_bridge",
+          "details": {
+            "command_age_ms": 260.0000000000002
+          },
+          "monotonic_ns": 3074309545968,
+          "wall_time_ns": 1796450688342950956
+        },
+        {
+          "event": "uart_stop_verification",
+          "time": "2026-12-05T06:04:48.368262+00:00",
+          "cause": "NAVIGATION_COMMAND_EXPIRED",
+          "component": "amr_navigation_bridge",
+          "details": {
+            "command_age_ms": 20.0
+          },
+          "monotonic_ns": 3074334858261,
+          "wall_time_ns": 1796450688368262062
+        },
+        {
+          "event": "measured_stop_verified",
+          "time": "2026-12-05T06:04:48.519707+00:00",
+          "cause": "NAVIGATION_COMMAND_EXPIRED",
+          "component": "amr_navigation_bridge",
+          "details": {
+            "command_age_ms": 20.0,
+            "stop_verification_duration_ms": 176.755057
+          },
+          "monotonic_ns": 3074486303400,
+          "wall_time_ns": 1796450688519707201
+        }
+      ]
+    }
+  ],
+  "runtime_thresholds": {
+    "navigation_gate_period_ms": 20.0,
+    "pi_bridge_period_ms": 60.0
+  },
+  "architecture_audit": {
+    "navigation_gate_interval_samples": 4,
+    "navigation_gate_overruns": 1,
+    "navigation_gate_period_ms": 20.0,
+    "pi_bridge_interval_samples": 0,
+    "pi_bridge_overruns": null,
+    "pi_bridge_period_ms": 60.0
+  },
+  "limitations": [
+    "Only one host is represented; cross-host correlation is unavailable.",
+    "No verified clock offset and uncertainty found; cross-host one-way latency is unavailable."
+  ],
+  "raw_inputs_published": false
+}

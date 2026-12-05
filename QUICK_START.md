@@ -92,7 +92,8 @@ LAN và không ghi file cấu hình hệ thống.
 Mở cả ba Terminal trên Laptop. Terminal 1 tự SSH vào Pi. Khi kiểm tra đứng
 yên, thay `manual_motion:=true` bằng `stationary_only:=true` ở Terminal 1 và
 2. Chỉ chạy Manual có công suất sau khi đã nghiệm thu chuyển động với người
-giám sát và có E-stop trong tầm tay.
+giám sát và người vận hành đứng cạnh công tắc nguồn tổng. Robot không có
+E-stop vật lý độc lập; công tắc tổng đồng thời ngắt động cơ, Pi và ESP32.
 
 ```bash
 # Terminal 1. Đợi LiDAR Sensitivity và UART startup complete.
